@@ -1,0 +1,5 @@
+models/*
+!models/checkpoints/
+models/checkpoints/*
+!models/checkpoints/.gitkeep
+__pycache__/

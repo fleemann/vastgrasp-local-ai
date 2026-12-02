@@ -2,7 +2,24 @@
 
 Mit diesem Paket kannst du einen Kursentwurf auf deinem Rechner erzeugen. Es enthält Installationsanleitungen, zwei Beispielworkflows und die lokalen HTTP-Schnittstellen. Zum Ausprobieren brauchst du kein VastGrasp-Konto.
 
-## Textmodell starten
+## Schnellstart
+
+Lade das [Installationspaket als ZIP](https://github.com/fleemann/vastgrasp-local-ai/archive/refs/heads/main.zip) herunter und entpacke es. Für neue Dienste brauchst du Docker mit Compose, unter Windows Docker Desktop mit Linux-Containern. Starte Docker und dann den Installer.
+
+- **Windows** · Doppelklicke auf `start.cmd`.
+- **Linux oder macOS** · Öffne im entpackten Ordner ein Terminal und führe `sh start.sh` aus.
+
+Ist Python 3 installiert, erkennt der Installer ein bereits laufendes Ollama oder ComfyUI und verwendet es weiter. Ohne Python startet Docker beide Dienste und benötigt dafür freie Ports 11434 und 8188. Für einen Rechner mit NVIDIA-GPU und eingerichtetem Docker-GPU-Zugriff ergänze beim ersten Start `--nvidia`. Unter Windows funktioniert das im Terminal mit `start.cmd --nvidia`, unter Linux mit `sh start.sh --nvidia`. Die Grundeinstellung nutzt die CPU. Mit `--service ollama` oder `--service comfyui` installierst du nur einen Dienst. Plane für die Software mehrere GB Download und freien Speicher ein. Beim ersten Start baut Docker das ComfyUI-Image. Der Befehl meldet für jeden Dienst seine geprüfte API-Adresse.
+
+**Textmodell für den Beispielworkflow laden** (mehrere GB):
+
+```sh
+docker compose exec ollama ollama pull llama3.2:3b
+```
+
+Bei einem bereits nativ installierten Ollama genügt `ollama pull llama3.2:3b`. Für den Bildworkflow lege einen kompatiblen SD-1.5-Checkpoint im Safetensors-Format unter `models/checkpoints/` ab und trage seinen Dateinamen in `workflows/kursbild.json` ein. Bei einem bereits laufenden ComfyUI verwende dessen Checkpoint-Ordner. Die Bildoberfläche liegt unter <http://127.0.0.1:8188>. Die Docker-Dienste lassen sich im Paketordner mit `docker compose stop` anhalten und mit `docker compose start` wieder starten. Modelle und Ergebnisse bleiben dabei erhalten.
+
+## Textmodell manuell starten
 
 1. Installiere [Ollama für dein Betriebssystem](https://ollama.com/download). Starte die Anwendung. Unter Linux kannst du den Dienst alternativ mit `ollama serve` im Terminal starten, wenn er noch nicht läuft.
 2. Lade ein Modell, zum Beispiel mit `ollama pull llama3.2:3b`. Der erste Download benötigt Internetzugang und mehrere GB Speicher. Prüfe vor der Weitergabe generierter Inhalte die Lizenz deines Modells.

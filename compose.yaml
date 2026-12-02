@@ -1,0 +1,37 @@
+name: vastgrasp-local-ai
+services:
+  ollama:
+    image: ollama/ollama:0.40.19@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4
+    environment:
+      OLLAMA_NO_CLOUD: "1"
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama-models:/root/.ollama
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 4s
+      retries: 24
+  comfyui:
+    build: ./comfy
+    ports:
+      - "127.0.0.1:8188:8188"
+    volumes:
+      - ./models/checkpoints:/opt/comfy/models/checkpoints:ro
+      - comfy-output:/opt/comfy/output
+      - comfy-user:/opt/comfy/user
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8188/system_stats', timeout=4).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+volumes:
+  ollama-models:
+  comfy-output:
+  comfy-user:
