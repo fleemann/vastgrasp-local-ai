@@ -46,6 +46,14 @@ Bei Erfolg erhältst du eine `prompt_id`. Öffne anschließend in ComfyUI den Au
 
 ## Verbindung und Konto
 
-Lass die Modelle an die lokale Loopback-Adresse gebunden. Beide Beispiele laufen ohne freigegebenen Routerport und ohne Übermittlung deiner Eingabe an VastGrasp. Für dein Plattformkonto verwende den Anmeldedialog in VastGrasp. Trage dort erhaltene Sitzungsdaten niemals in eine Workflowdatei ein. Diese lokalen Beispielaufrufe verbuchen keine Tokens. Die Verteilung bezahlter Rechenaufträge ist ein späterer Plattformschritt.
+Lass die Modelle an die lokale Loopback-Adresse gebunden. Beide Beispiele laufen ohne freigegebenen Routerport und ohne Übermittlung deiner Eingabe an VastGrasp. Für dein Plattformkonto verwende den Anmeldedialog in VastGrasp. Trage dort erhaltene Sitzungsdaten niemals in eine Workflowdatei ein. Diese lokalen Beispielaufrufe verbuchen keine Tokens. Mit dem unten beschriebenen Bereitstellungsmodus kannst du im Pilotbetrieb zugewiesene Kursentwürfe übernehmen und bei Abnahme Credits erhalten.
 
 [Beschreibung der Schnittstellen](interfaces/README.md)
+
+## Kursentwürfe für andere Konten erstellen
+
+Für **vastgrasp.com** öffne ein Terminal im entpackten Verzeichnis und starte unter Linux oder macOS `sh start.sh --earn`, unter Windows `start.cmd --earn`. Für die getrennte Testumgebung ergänze `--staging`. Dieser Modus benötigt Python 3. Ein vorhandenes Ollama wird weiterverwendet. Beim ersten Einsatz lädt der Client bei Bedarf das Modell `qwen2.5:7b` (mehrere GB). Für GPU-Container bei der ersten Einrichtung zusätzlich `--nvidia` angeben.
+
+Dein Konto braucht die Freigabe „Eigene Geräte“ im Adminbereich. Melde dich im angezeigten Webchat an, öffne **Meine Geräte**, kopple deinen Rechner und gib den einmaligen Schlüssel im Terminal ein. Er bleibt für diesen Start im Arbeitsspeicher. Der Client holt freigegebene Kursthemen ab, solange er läuft. Mit Strg+C beendest du die Bereitstellung. In **Meine Geräte** kannst du einen Schlüssel widerrufen. Für einen späteren Start verwende deinen im Passwortmanager verwahrten Schlüssel oder kopple den Rechner neu.
+
+Ein anderes Konto mit Erstellrecht kann im Chat „Kursentwurf mit Ollama: Grundlagen der Statistik“ eingeben und die Reservierung bestätigen. Nur das eingegebene Thema geht an einen fremden Rechner. Nach der Abgabe sieht der Besteller drei Kapitel mit Lernzielen, Beispielen und Kontrollfragen. Bei der Abnahme bucht VastGrasp die serverseitig gezählten Tokens der Textfelder, höchstens 1200 je Entwurf. Rund 80 Prozent erhält der Anbieter, der Rest geht auf das Förderkonto. Das bloße Bereithalten eines Rechners verdient keine Credits.

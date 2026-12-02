@@ -9,3 +9,15 @@
 | ComfyUI | GET /history/{prompt_id} | Ausgabedateien und Status der angeforderten Ausführung |
 
 Ein erfolgreicher lokaler Aufruf bestätigt keine Leistung für das Tokenkonto. Dafür braucht es einen zuvor von der Plattform zugewiesenen und anschließend geprüften Auftrag.
+
+## Kursentwürfe über ein gekoppeltes Gerät
+
+Der Client verbindet sich per HTTPS mit der in `draft_device.py` angegebenen Pilot- oder Staging-API. Jede Anfrage trägt den widerrufbaren Geräteschlüssel im HTTP-Header `Authorization` als Bearer-Token. Der Rechner braucht nur ausgehende Verbindungen.
+
+| Schritt | Aufruf | Antwort |
+|---|---|---|
+| Nächsten Auftrag suchen | `GET /v1/device/jobs/next?profiles=ollama_draft_v1` | `job` enthält die Kennung und das Profil oder ist `null`. |
+| Auftrag übernehmen | `POST /v1/device/jobs/{job_id}/accept` mit `{"profiles":["ollama_draft_v1"]}` | Die Zuteilung enthält das freigegebene Thema, `attempt_id` und die Frist `deadline`. |
+| Entwurf abgeben | `POST /v1/device/attempts/{attempt_id}/result` | `received` bestätigt die Abgabe. `tokens` enthält die vom Server gezählte Textmenge. |
+
+Die Abgabe enthält genau drei Einträge in `chapters`. Jeder Eintrag enthält die Textfelder `title`, `objective`, `example`, `question` und `answer`. Nach einer unterbrochenen Übertragung kann das Gerät dieselbe Abgabe mit derselben Zuteilung erneut senden. Die prüfende Person sieht den Entwurf und die zugehörigen Credits im Chat. Erst ihre Abnahme löst die Buchung aus.
