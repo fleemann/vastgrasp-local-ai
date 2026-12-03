@@ -119,7 +119,6 @@ def one(origin, token, profile=PROFILE):
 
 
 def earn(environment, once=False, own=False):
-    profile = OWN_PROFILE if own else PROFILE
     print(
         "Öffne " + SITES[environment] + ", melde dich an und wähle „Meine Geräte“. "
         "Kopple diesen Rechner und gib hier den einmaligen Geräteschlüssel ein."
@@ -130,13 +129,14 @@ def earn(environment, once=False, own=False):
     if not re.fullmatch(r"dev_[A-Za-z0-9_-]{32,120}", token):
         raise ValueError("Ungültiger Geräteschlüssel.")
     origin = ORIGINS[environment]
-    exchange(origin + "/v1/device/jobs/next?profiles=" + profile, token=token)
     ensure_model()
-    scope = "deines Kontos" if own else "anderer Konten"
+    scope = "deines Kontos" if own else "deines Kontos und freigegebene Fremdaufträge"
     print(f"Verbunden. Der Rechner nimmt Entwurfsaufträge {scope} an. Beenden mit Strg+C.", flush=True)
     while True:
         try:
-            processed = one(origin, token, profile)
+            processed = one(origin, token, OWN_PROFILE)
+            if not own and not processed:
+                processed = one(origin, token, PROFILE)
         except error.HTTPError as exc:
             if once or exc.code in (401, 403) or exc.code not in (409, 429, 500, 502, 503, 504):
                 raise
