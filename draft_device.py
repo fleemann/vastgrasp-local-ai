@@ -11,6 +11,7 @@ from urllib import error, request
 
 MODEL = "qwen2.5:7b"
 PROFILE = "ollama_draft_v1"
+OWN_PROFILE = "ollama_own_draft_v1"
 ORIGINS = {
     "pilot": "https://pilot-api-production-64ac24a3.up.railway.app",
     "staging": "https://library-api-production-7a2e5fae.up.railway.app",
@@ -76,19 +77,19 @@ def generate(topic):
     return json.loads(row["message"]["content"])
 
 
-def one(origin, token):
+def one(origin, token, profile=PROFILE):
     if origin not in ORIGINS.values():
         raise ValueError("Unbekannte Plattform.")
     base = origin + "/v1/device/"
-    job = exchange(base + "jobs/next?profiles=" + PROFILE, token=token)["job"]
+    job = exchange(base + "jobs/next?profiles=" + profile, token=token)["job"]
     if job is None:
         return False
-    if job["profile"] != PROFILE or not re.fullmatch(r"job_[A-Za-z0-9_-]{1,116}", job["job_id"]):
+    if job["profile"] != profile or not re.fullmatch(r"job_[A-Za-z0-9_-]{1,116}", job["job_id"]):
         raise ValueError("Unbekannter Auftrag.")
-    accepted = exchange(base + "jobs/" + job["job_id"] + "/accept", {"profiles": [PROFILE]}, token)
+    accepted = exchange(base + "jobs/" + job["job_id"] + "/accept", {"profiles": [profile]}, token)
     attempt = accepted["attempt_id"]
     if (
-        accepted.get("profile") != PROFILE
+        accepted.get("profile") != profile
         or accepted.get("job_id") != job["job_id"]
         or not re.fullmatch(r"att_[A-Za-z0-9_-]{1,116}", attempt)
         or not isinstance(accepted.get("topic"), str)
@@ -110,13 +111,15 @@ def one(origin, token):
                 raise
     if receipt.get("received") is not True:
         raise ValueError("Abgabe nicht bestätigt.")
+    note = "Eigener Auftrag · 0 Credits." if profile == OWN_PROFILE else "Gutschrift nach Abnahme."
     print(
-        f"Entwurf abgegeben. {receipt['tokens']} geprüfte Ausgabetokens. Gutschrift nach Abnahme.", flush=True
+        f"Entwurf abgegeben. {receipt['tokens']} geprüfte Ausgabetokens. {note}", flush=True
     )
     return True
 
 
-def earn(environment, once=False):
+def earn(environment, once=False, own=False):
+    profile = OWN_PROFILE if own else PROFILE
     print(
         "Öffne " + SITES[environment] + ", melde dich an und wähle „Meine Geräte“. "
         "Kopple diesen Rechner und gib hier den einmaligen Geräteschlüssel ein."
@@ -127,12 +130,13 @@ def earn(environment, once=False):
     if not re.fullmatch(r"dev_[A-Za-z0-9_-]{32,120}", token):
         raise ValueError("Ungültiger Geräteschlüssel.")
     origin = ORIGINS[environment]
-    exchange(origin + "/v1/device/jobs/next?profiles=" + PROFILE, token=token)
+    exchange(origin + "/v1/device/jobs/next?profiles=" + profile, token=token)
     ensure_model()
-    print("Verbunden. Der Rechner nimmt Entwurfsaufträge an. Beenden mit Strg+C.", flush=True)
+    scope = "deines Kontos" if own else "anderer Konten"
+    print(f"Verbunden. Der Rechner nimmt Entwurfsaufträge {scope} an. Beenden mit Strg+C.", flush=True)
     while True:
         try:
-            processed = one(origin, token)
+            processed = one(origin, token, profile)
         except error.HTTPError as exc:
             if once or exc.code in (401, 403) or exc.code not in (409, 429, 500, 502, 503, 504):
                 raise

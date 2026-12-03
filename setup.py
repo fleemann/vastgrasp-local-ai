@@ -39,15 +39,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--service", choices=SERVICES, action="append", help="Nur diesen Dienst starten")
     parser.add_argument("--nvidia", action="store_true", help="NVIDIA-GPU in neuen Containern verwenden")
-    parser.add_argument("--earn", action="store_true", help="Ollama starten und Entwurfsaufträge übernehmen")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--own", action="store_true", help="Aufträge ausschließlich für das eigene Konto berechnen")
+    mode.add_argument("--earn", action="store_true", help="Ollama starten und Entwurfsaufträge übernehmen")
     parser.add_argument("--staging", action="store_true", help="Mit der VastGrasp-Testplattform koppeln")
     parser.add_argument("--once", action="store_true", help="Einmal nach einem Auftrag sehen")
     args = parser.parse_args()
-    if (args.staging or args.once) and not args.earn:
-        parser.error("--staging und --once gehören zu --earn")
-    if args.earn and args.service and "ollama" not in args.service:
-        parser.error("--earn benötigt Ollama")
-    services = list(dict.fromkeys(args.service or (["ollama"] if args.earn else SERVICES)))
+    work = args.earn or args.own
+    if (args.staging or args.once) and not work:
+        parser.error("--staging und --once gehören zu --own oder --earn")
+    if work and args.service and "ollama" not in args.service:
+        parser.error("Der Arbeitsmodus benötigt Ollama")
+    services = list(dict.fromkeys(args.service or (["ollama"] if work else SERVICES)))
     pending = [service for service in services if not available(service)]
     if pending:
         compose = ["docker", "compose", "-f", "compose.yaml"]
@@ -58,9 +61,9 @@ def main():
         if not available(name):
             raise RuntimeError(f"{name} ist nach dem Start nicht erreichbar.")
         print(f"{name} bereit: {SERVICES[name][0]}")
-    if args.earn:
+    if work:
         from draft_device import earn
-        earn("staging" if args.staging else "pilot", args.once)
+        earn("staging" if args.staging else "pilot", args.once, own=args.own)
 
 
 if __name__ == "__main__":

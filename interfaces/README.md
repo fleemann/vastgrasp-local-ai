@@ -21,3 +21,5 @@ Der Client verbindet sich per HTTPS mit der in `draft_device.py` angegebenen Pil
 | Entwurf abgeben | `POST /v1/device/attempts/{attempt_id}/result` | `received` bestätigt die Abgabe. `tokens` enthält die vom Server gezählte Textmenge. |
 
 Die Abgabe enthält genau drei Einträge in `chapters`. Jeder Eintrag enthält die Textfelder `title`, `objective`, `example`, `question` und `answer`. Nach einer unterbrochenen Übertragung kann das Gerät dieselbe Abgabe mit derselben Zuteilung erneut senden. Die prüfende Person sieht den Entwurf und die zugehörigen Credits im Chat. Erst ihre Abnahme löst die Buchung aus.
+
+Eigene Berechnungen verwenden dieselben drei Geräteschnittstellen mit dem Profil `ollama_own_draft_v1`. Der Dienst gleicht das Konto des Geräts bei Suche und Übernahme mit dem Besteller ab. Die Angebotsart `ollama_own_draft` verlangt `share_topic: false`. Fremdaufträge verwenden `ollama_draft` mit `share_topic: true`. Ein Wechsel des Ziels erfordert einen neuen Auftrag.
