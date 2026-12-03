@@ -7,6 +7,11 @@ set -eu
 output=$(realpath -m "${1:?output directory required}")
 sources=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 root=$(cd "$sources/../.." && pwd)
+trusted=$(gpg --batch --with-colons --show-keys "$sources/release-key.asc" | awk -F: '$1=="fpr" {print $10; exit}')
+if [ -z "$trusted" ] || [ "$SIGNING_FINGERPRINT" != "$trusted" ]; then
+    echo 'Der Signierschlüssel stimmt nicht mit dem veröffentlichten Linux-Schlüssel überein.' >&2
+    exit 1
+fi
 app=com.vastgrasp.LocalAI
 runtime=org.freedesktop.Platform/x86_64/25.08
 mkdir -p "$output"
