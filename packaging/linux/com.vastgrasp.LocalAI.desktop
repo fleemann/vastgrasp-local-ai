@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=VastGrasp Lokale KI
+Comment=Kursentwürfe auf diesem Rechner berechnen
+Exec=vastgrasp
+Icon=com.vastgrasp.LocalAI
+Terminal=true
+Categories=Education;

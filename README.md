@@ -2,9 +2,26 @@
 
 Mit diesem Paket kannst du einen Kursentwurf auf deinem Rechner erzeugen. Es enthält Installationsanleitungen, zwei Beispielworkflows und die lokalen HTTP-Schnittstellen. Zum Ausprobieren brauchst du kein VastGrasp-Konto.
 
-## Schnellstart
+## Installation
 
-Lade das [Installationspaket als ZIP](https://github.com/fleemann/vastgrasp-local-ai/archive/refs/heads/main.zip) herunter und entpacke es. Für neue Dienste brauchst du Docker mit Compose, unter Windows Docker Desktop mit Linux-Containern. Starte Docker und dann den Installer.
+Unter Linux x86-64 öffnest du den [VastGrasp-Installer](https://vastgrasp.com/downloads/VastGrasp.flatpakref) mit einer Flatpak-fähigen Softwareverwaltung und bestätigst die Installation. Den Client findest du im Anwendungsmenü unter **VastGrasp Lokale KI**. Flatpak installiert die Python-Laufzeit. Zum Rechnen muss [Ollama](https://ollama.com/download) auf demselben Rechner laufen. Der Client öffnet ausgehende Verbindungen und benötigt weder Zugriff auf deine persönlichen Dateien noch den Docker-Socket.
+
+Alternativ kannst du den gleichen signierten Installer aus dem Terminal starten:
+
+```sh
+flatpak install --user --from https://vastgrasp.com/downloads/VastGrasp.flatpakref
+flatpak run com.vastgrasp.LocalAI
+```
+
+Wähle beim Start **1** für eigene Kursentwürfe oder **2**, um auch für andere Konten zu rechnen. Melde dich auf VastGrasp an, kopple den Rechner unter „Meine Geräte“ und füge den Schlüssel bei der verdeckten Abfrage ein. Dafür muss dein Konto die Gerätefreigabe haben. Das Modell benötigt beim ersten Start mehrere GB. Mit Strg+C kannst du den Client beenden und unter „Meine Geräte“ den Schlüssel widerrufen. Deinstalliere die Anwendung in der Softwareverwaltung oder mit `flatpak uninstall --user com.vastgrasp.LocalAI`.
+
+Flatpak prüft Pakete und Updates gegen den Linux-Releaseschlüssel. Den ersten Vertrauensanker erhält die Softwareverwaltung mit der über HTTPS geladenen Installerdatei. Öffentlicher Fingerabdruck: `781E BBEF CE33 5EB9 6508 25E8 3C49 6CCF 853C CB74`. [Öffentlicher Schlüssel](packaging/linux/release-key.asc) · [Videoanleitung](https://vastgrasp.com/#lokale-ki)
+
+Für Windows ist ein MSI für x64 vorbereitet. Für macOS ist der Paketbau vorbereitet. Die Downloadlinks erscheinen nach der jeweiligen nativen Signaturprüfung und Installationsabnahme.
+
+## Workflows aus dem Quellcode ausführen
+
+Lade die [Quelldateien als ZIP](https://github.com/fleemann/vastgrasp-local-ai/archive/refs/heads/main.zip) herunter und entpacke es. Für neue Dienste brauchst du Docker mit Compose, unter Windows Docker Desktop mit Linux-Containern. Starte Docker und dann den Installer.
 
 - **Windows** · Doppelklicke auf `start.cmd`.
 - **Linux oder macOS** · Öffne im entpackten Ordner ein Terminal und führe `sh start.sh` aus.
