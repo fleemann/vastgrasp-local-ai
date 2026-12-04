@@ -7,7 +7,7 @@ import time
 
 GIB = 1024**3
 # Headroom at admission includes a working allowance for a cold model.
-START_VRAM = {"ollama_text_v1": 8, "flux_image_v1": 10, "ltx_video_v1": 22.25}
+START_VRAM = {"ollama_text_v1": 8, "ollama_text_v2": 8, "flux_image_v1": 10, "ltx_video_v1": 22.25}
 
 
 def pressure(path):
@@ -165,7 +165,7 @@ def allowed(host, gpus, active=False, service_pid=None, cached_text=0):
     profiles = []
     for profile, gib in START_VRAM.items():
         minimum = gib*GIB
-        if len(gpus) == 1 and profile == "ollama_text_v1":
+        if len(gpus) == 1 and profile in ("ollama_text_v1", "ollama_text_v2"):
             minimum = max(2*GIB, minimum-cached_text)
         if free >= (2*GIB if active else minimum):
             profiles.append(profile)

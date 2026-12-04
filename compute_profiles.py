@@ -1,7 +1,12 @@
 """Wire limits, readiness probes and fixed loopback generators for compute jobs."""
+from contextlib import contextmanager
+from http.client import HTTPConnection
 import json
+import os
 import re
+import socket
 import struct
+import threading
 import time
 import uuid
 import zlib
@@ -14,12 +19,18 @@ from device_http import direct_open, exchange, transfer
 FLUX = "flux_image_v1"
 LTX = "ltx_video_v1"
 TEXT = "ollama_text_v1"
+TEXT2 = "ollama_text_v2"
 MODEL = "qwen2.5:7b"
 OLLAMA = "http://127.0.0.1:11434/api"
 COMFY = "http://127.0.0.1:8188"
 MIB = 1024 * 1024
 INPUT_LIMIT = 16 * MIB
-OUTPUTS = {FLUX: ("image/png", 16 * MIB), LTX: ("video/mp4", 64 * MIB), TEXT: ("text/plain", 256 * 1024)}
+OUTPUTS = {
+    FLUX: ("image/png", 16 * MIB),
+    LTX: ("video/mp4", 64 * MIB),
+    TEXT: ("text/plain", 256 * 1024),
+    TEXT2: ("text/plain", 2 * MIB),
+}
 PNG = b"\x89PNG\r\n\x1a\n"
 
 
@@ -34,7 +45,7 @@ def plain(value, maximum, empty=False):
 
 def output_limit(profile, spec):
     maximum = OUTPUTS[profile][1]
-    if profile == TEXT:
+    if profile in (TEXT, TEXT2):
         return min(maximum, 256 + 32 * spec["max_tokens"])
     return maximum
 
@@ -42,11 +53,30 @@ def output_limit(profile, spec):
 def validate(profile, spec, inputs):
     if profile not in OUTPUTS or not isinstance(spec, dict) or not isinstance(inputs, list):
         raise ValueError("Ungültiger Auftrag.")
-    if profile == TEXT:
-        if (inputs or spec.keys() != {"messages", "max_tokens", "temperature", "json_mode"}
-                or not integer(spec["max_tokens"], 1, 16384) or type(spec["json_mode"]) is not bool
-                or type(spec["temperature"]) not in (int, float) or not 0 <= spec["temperature"] <= 2):
+    if profile in (TEXT, TEXT2):
+        keys = {"messages", "max_tokens", "temperature", "json_mode"}
+        strict = profile == TEXT2
+        if strict:
+            keys.update(("version", "tier", "num_ctx", "effort", "timeout", "model_digest"))
+        if (
+            inputs
+            or spec.keys() != keys
+            or not integer(spec["max_tokens"], 1, 64000 if strict else 16384)
+            or not (type(spec["json_mode"]) is bool or strict and isinstance(spec["json_mode"], dict))
+            or type(spec["temperature"]) not in (int, float)
+            or not 0 <= spec["temperature"] <= 2
+        ):
             raise ValueError("Ungültige Textparameter.")
+        if strict and (
+            not isinstance(spec["model_digest"], str)
+            or not re.fullmatch(r"[a-f0-9]{64}", spec["model_digest"])
+            or not integer(spec["version"], 2, 2)
+            or spec["tier"] not in ("pro", "flash")
+            or not integer(spec["timeout"], 1, 1800)
+            or not integer(spec["num_ctx"], 1, 131072)
+            or spec["effort"] not in (None, "low", "medium", "high")
+        ):
+            raise ValueError("Ungültige Textanforderungen.")
         messages = spec["messages"]
         if (not isinstance(messages, list) or not 1 <= len(messages) <= 64
                 or not all(isinstance(m, dict) and m.keys() == {"role", "content"}
@@ -54,6 +84,10 @@ def validate(profile, spec, inputs):
                            for m in messages)
                 or sum(len(m["content"].encode()) for m in messages) > 98304):
             raise ValueError("Ungültige Nachrichten.")
+        if strict and spec["num_ctx"] < spec["max_tokens"] + 256 + sum(
+            32 + len(m["content"].encode()) for m in messages
+        ):
+            raise ValueError("Kontext reicht für den Auftrag nicht aus.")
         return
     fields = {"prompt", "seed", "width", "height"}
     if profile == LTX:
@@ -134,14 +168,71 @@ def select_local_vae(graph, info):
         graph["vae"]["inputs"]["vae_name"] = "ltx-2.5-video-vae-conv-bf16.safetensors"
 
 
+def tier_models():
+    return {tier: name for tier in ("flash", "pro") if (name := os.getenv("VG_OLLAMA_" + tier.upper() + "_MODEL"))}
+
+
+def text_capabilities(models=None):
+    """Only advertise local, installed models. Never forward model names or service URLs."""
+    selected = tier_models()
+    if not selected:
+        return {}
+    try:
+        version = exchange(OLLAMA + "/version", timeout=3)["version"]
+        parts = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:[-+].*)?", version)
+        if not parts or tuple(map(int, parts.groups())) < (0, 12, 6):
+            return {}  # Earlier /chat handlers silently ignore truncate=False and shift=False.
+        if models is None:
+            models = exchange(OLLAMA + "/tags", timeout=3)["models"]
+    except (OSError, HTTPException, ValueError, TypeError, KeyError):
+        return {}
+    installed = {m["name"]: m.get("digest") for m in models if isinstance(m, dict) and isinstance(m.get("name"), str)}
+    caps = {}
+    for tier, name in selected.items():
+        if (
+            not isinstance(installed.get(name), str)
+            or not re.fullmatch(r"[a-f0-9]{64}", installed[name])
+            or name.endswith(("-cloud", ":cloud"))
+            or name.startswith("cloud/")
+        ):
+            continue
+        try:
+            info = exchange(OLLAMA + "/show", {"model": name}, timeout=3, limit=4 * MIB)
+            meta = info["model_info"]
+            arch = meta["general.architecture"]
+            size = meta[arch + ".context_length"]
+            capabilities = info.get("capabilities", [])
+            if (
+                info.get("remote_model")
+                or info.get("remote_host")
+                or "completion" not in capabilities
+                or type(size) is not int
+                or size < 1
+            ):
+                continue
+            limit = min(size, int(os.getenv("VG_OLLAMA_MAX_CONTEXT", "131072")), 131072)
+            if limit < 1:
+                continue
+            levels = ["low", "medium", "high"] if arch == "gptoss" else ["low"]
+            if arch != "gptoss" and "thinking" in capabilities:
+                levels.append("high")
+            caps[tier] = {"num_ctx": limit, "efforts": levels, "digest": installed[name]}
+        except (OSError, HTTPException, ValueError, KeyError, TypeError):
+            continue
+    return caps
+
+
 def probe_services():
     ready = []
     services = []
     try:
         models = exchange(OLLAMA + "/tags", timeout=3)["models"]
         services.append("Ollama")
-        if any(isinstance(m, dict) and m.get("name") == MODEL for m in models):
+        names = {m.get("name") for m in models if isinstance(m, dict)}
+        if MODEL in names:
             ready.append(TEXT)
+        if text_capabilities(models):
+            ready.append(TEXT2)
     except (OSError, HTTPException, ValueError, KeyError, TypeError):
         pass
     try:
@@ -220,8 +311,7 @@ def generate_media(profile, spec, refs, check, *, notify=None):
         raise
 
 
-def chat_events(response, check):
-    end = time.monotonic() + 600
+def chat_events(response, check, end):
     total = 0
     pending = bytearray()
     while True:
@@ -248,21 +338,97 @@ def chat_events(response, check):
             return
 
 
+class TextRejected(ValueError):
+    def __init__(self, reason):
+        self.reason = reason
+        super().__init__("Textauftrag abgelehnt: " + reason)
+
+
+@contextmanager
+def local_chat(req, check, end):
+    """Disconnect an expired/revoked chat, including while Ollama is still loading the model."""
+    url = parse.urlsplit(req.full_url)
+    if url.scheme != "http" or url.hostname != "127.0.0.1":
+        raise TextRejected("unavailable")
+    conn = HTTPConnection(url.hostname, url.port, timeout=max(0.01, end - time.monotonic()))
+    done = threading.Event()
+    interrupted = []
+    try:
+        conn.connect()
+        sock = conn.sock
+
+        def watch():
+            while not done.wait(0.1):
+                try:
+                    if time.monotonic() >= end:
+                        raise TimeoutError("Zeitlimit für die Textausgabe erreicht.")
+                    check()
+                except Exception as exc:
+                    interrupted.append(exc)
+                    try:
+                        sock.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                    return
+
+        monitor = threading.Thread(target=watch, daemon=True)
+        monitor.start()
+        try:
+            conn.request("POST", url.path, req.data, {"Content-Type": "application/json"})
+            with conn.getresponse() as response:
+                if response.status != 200:
+                    # Read only a bounded local diagnostic. Never send its contents to the platform.
+                    detail = response.read(4096).lower()
+                    reason = "context" if b"context" in detail or b"too long" in detail else "unavailable"
+                    raise TextRejected(reason)
+                yield response
+        finally:
+            done.set()
+            monitor.join()
+            if interrupted:
+                raise interrupted[0]
+    finally:
+        conn.close()
+
+
 def generate_text(spec, check, *, guarded=False):
     body = {"model": MODEL, "stream": True, "messages": spec["messages"],
             "options": {"num_predict": spec["max_tokens"], "temperature": spec["temperature"], "num_ctx": 32768}}
+    strict = spec.get("version") == 2
+    if strict:
+        tier = spec["tier"]
+        cap = text_capabilities().get(tier)
+        if not cap or cap["digest"] != spec["model_digest"]:
+            raise TextRejected("unavailable")
+        if cap["num_ctx"] < spec["num_ctx"]:
+            raise TextRejected("context")
+        effort = spec["effort"]
+        if effort and effort not in cap["efforts"]:
+            raise TextRejected("unavailable")
+        body.update(model=tier_models()[tier], truncate=False, shift=False)
+        body["options"]["num_ctx"] = spec["num_ctx"]
+        if effort:
+            body["think"] = effort if "medium" in cap["efforts"] else effort == "high"
     if guarded:
         body["options"].update(num_thread=2, num_batch=128, num_gpu=-1)
-    if spec["json_mode"]:
-        body["format"] = "json"
+    if spec["json_mode"] is not False:
+        body["format"] = spec["json_mode"] if isinstance(spec["json_mode"], dict) else "json"
     req = request.Request(OLLAMA + "/chat", data=json.dumps(body, allow_nan=False).encode(),
                           headers={"Content-Type": "application/json"})
-    limit = output_limit(TEXT, spec)
+    limit = output_limit(TEXT2 if strict else TEXT, spec)
     result = bytearray()
     check()
     # Closing the streaming request also disconnects from a cancelled Ollama generation.
-    with direct_open(req, timeout=90) as response:
-        for row in chat_events(response, check):
+    timeout = spec.get("timeout", 600)
+    end = time.monotonic() + timeout
+    stream = local_chat(req, check, end) if strict else direct_open(req, timeout=90)
+    with stream as response:
+        for row in chat_events(response, check, end):
+            if row.get("error"):
+                detail = str(row["error"]).lower()
+                raise TextRejected("context" if "context" in detail else "incomplete")
+            if strict and (row.get("truncated") is True or row.get("done_reason") in ("context", "context_length")):
+                raise TextRejected("context")
             piece = row.get("message", {}).get("content")
             if not plain(piece, limit, empty=True):
                 raise ValueError("Ungültige Textausgabe.")
@@ -270,11 +436,22 @@ def generate_text(spec, check, *, guarded=False):
             if len(result) > limit:
                 raise ValueError("Textausgabe zu groß.")
             if row.get("done") is True:
-                if row.get("done_reason") == "length" or not result.strip():
+                if row.get("done_reason") == "length":
+                    raise TextRejected("length")
+                if strict and row.get("done_reason") != "stop" or not result.strip():
                     raise ValueError("Textausgabe unvollständig.")
                 break
         else:
             raise ValueError("Ollama-Datenstrom unvollständig.")
-    if spec["json_mode"]:
-        json.loads(result)
+    if time.monotonic() >= end:
+        raise TimeoutError("Zeitlimit für die Textausgabe erreicht.")
+    if spec["json_mode"] is not False:
+        try:
+            value = json.loads(result)
+        except (ValueError, RecursionError):
+            raise TextRejected("schema") from None
+        if strict and not isinstance(value, dict):
+            raise TextRejected("schema")
+    if strict and text_capabilities().get(spec["tier"], {}).get("digest") != spec["model_digest"]:
+        raise TextRejected("unavailable")
     return bytes(result)

@@ -11,7 +11,7 @@ from urllib.error import HTTPError
 
 import compute_device
 import draft_device
-from compute_profiles import COMFY, MODEL, OLLAMA, TEXT, probe_services
+from compute_profiles import COMFY, MODEL, OLLAMA, TEXT, TEXT2, tier_models, probe_services
 from device_http import exchange
 from device_link import SITES
 from device_resources import Nvidia, allowed, host_memory_cpu, Recovery
@@ -28,7 +28,9 @@ def do_work(send, parent, origin, token, profiles):
         def notify(profile, prompt, paid):
             send.send(("active", profile, prompt, paid, time.monotonic()))
         drafts = TEXT in profiles
-        done = drafts and draft_device.one(origin, token, draft_device.OWN_PROFILE, notify=notify)
+        done = TEXT2 in profiles and draft_device.owner_tutor(origin, token, notify=notify)
+        if drafts and not done:
+            done = draft_device.one(origin, token, draft_device.OWN_PROFILE, notify=notify)
         if not done:
             done = compute_device.one(origin, token, profiles, False, allow_missing=drafts, notify=notify)
         if drafts and not done:
@@ -104,7 +106,7 @@ def service_pid(cards, profile, prompt):
     if not profile:
         return None
     pids = set().union(*(g.compute - g.graphics for g in cards))
-    port = 11434 if profile == TEXT else 8188
+    port = 11434 if profile in (TEXT, TEXT2) else 8188
     for pid in pids:
         if listener_pid(pid, port):
             return pid
@@ -113,9 +115,10 @@ def service_pid(cards, profile, prompt):
     # that context is identifiable without host process access.
     if len(cards) != 1 or len(cards[0].compute) != 1 or len(pids) != 1:
         return None
-    if profile == TEXT:
+    if profile in (TEXT, TEXT2):
         models = exchange(OLLAMA+"/ps", timeout=1)["models"]
-        if len(models) == 1 and models[0].get("name") == MODEL and models[0].get("size_vram", 0) > 0:
+        accepted = {MODEL} if profile == TEXT else set(tier_models().values())
+        if len(models) == 1 and models[0].get("name") in accepted and models[0].get("size_vram", 0) > 0:
             return next(iter(pids))
     elif prompt:
         running = exchange(COMFY+"/queue", timeout=1, limit=1024**2)["queue_running"]
@@ -190,7 +193,7 @@ def inventory():
     import uuid
     profiles, services = probe_services()
     devices = []
-    if any(p != TEXT for p in profiles):
+    if any(p not in (TEXT, TEXT2) for p in profiles):
         try:
             q = exchange(COMFY+"/queue", timeout=2, limit=1024**2)
             # Verify support for ID-scoped cancellation before admitting media.
@@ -201,13 +204,19 @@ def inventory():
         except (OSError, ValueError, KeyError, TypeError):
             safe = gpu = False
         if not (safe and gpu):
-            profiles = [p for p in profiles if p == TEXT]
-    cached_text = 0
-    if TEXT in profiles:
+            profiles = [p for p in profiles if p in (TEXT, TEXT2)]
+    cached_text = {}
+    if TEXT in profiles or TEXT2 in profiles:
         try:
             models = exchange(OLLAMA+"/ps", timeout=2)["models"]
-            if len(models) == 1 and models[0].get("name") == MODEL:
-                cached_text = max(0, int(models[0]["size_vram"]))
+            if len(models) == 1:
+                resident = models[0]["name"]
+                size = max(0, int(models[0]["size_vram"]))
+                if TEXT in profiles and resident == MODEL:
+                    cached_text[TEXT] = size
+                # The tier is selected on claim. Count a warm model only if either eligible tier can reuse it.
+                if TEXT2 in profiles and set(tier_models().values()) == {resident}:
+                    cached_text[TEXT2] = size
         except (OSError, ValueError, TypeError, KeyError):
             pass
     return profiles, services, cached_text, devices
@@ -244,7 +253,7 @@ def automatic(environment, token, controls, show, *, store=None):
     sensor = worker = None
     recovery = Recovery()
     profiles, services = [], []
-    cached_text = 0
+    cached_text = {}
     devices = []
     counters = {}
     last_services = set()
@@ -321,9 +330,14 @@ def automatic(environment, token, controls, show, *, store=None):
                         permits = []
                         reasons = []
                         for profile in consider:
-                            targets = ollama_cards(cards, cached_text) if profile == TEXT else comfy_cards(cards, devices)
+                            reusable = cached_text.get(profile, 0)
+                            targets = (
+                                ollama_cards(cards, reusable)
+                                if profile in (TEXT, TEXT2)
+                                else comfy_cards(cards, devices)
+                            )
                             pid = service_pid(targets, phase, prompt) if active and phase else None
-                            acceptable, why = allowed(host, targets, active, pid, cached_text)
+                            acceptable, why = allowed(host, targets, active, pid, reusable)
                             if profile in acceptable:
                                 permits.append(profile)
                             else:

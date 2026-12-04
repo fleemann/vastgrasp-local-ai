@@ -135,6 +135,21 @@ class Protection(unittest.TestCase):
         self.assertEqual([rec.ready(ok,t) for ok,t in [(True,1),(True,10),(False,11),(True,12),(True,21),(True,22)]],
                          [False,False,False,False,False,True])
 
+    def test_warm_text_model_only_counts_for_matching_profiles(self):
+        profile = supervisor.TEXT2
+        resident = {"name": "qa", "size_vram": 5 * guard.GIB}
+        with (
+            patch.object(supervisor, "probe_services", return_value=([profile], ["Ollama"])),
+            patch.object(supervisor, "exchange", return_value={"models": [resident]}),
+            patch.object(supervisor, "tier_models", return_value={"flash": "qa"}) as models,
+        ):
+            cached = supervisor.inventory()[2]
+            self.assertEqual(cached, {profile: 5 * guard.GIB})
+            gpu = dataclasses.replace(CARD, free=4 * guard.GIB)
+            self.assertIn(profile, guard.allowed(HOST, [gpu], cached_text=cached[profile])[0])
+            models.return_value["pro"] = "other"
+            self.assertEqual(supervisor.inventory()[2], {})
+
     def test_native_ltx_3090_and_service_topology(self):
         # 512x384, 49-frame native two-stage fixture on a 24-GiB RTX 3090;
         # Comfy reports 20,484 MiB staged for the INT8 LTXAV diffusion model.
@@ -185,7 +200,7 @@ class Protection(unittest.TestCase):
             if clock[0]==31: controls.end()
         controls.wait = wait
         with patch.object(supervisor.time,"monotonic",side_effect=lambda:clock[0]), \
-             patch.object(supervisor,"inventory", return_value=([supervisor.TEXT],["Ollama"],0,[])), \
+             patch.object(supervisor,"inventory", return_value=([supervisor.TEXT],["Ollama"],{},[])), \
              patch.object(supervisor,"exchange",return_value={"job":None}), \
              patch.object(supervisor,"Nvidia",Sensor), patch.object(supervisor,"Worker",FakeWorker), \
              patch.object(supervisor,"service_pid",return_value=None), patch.object(supervisor,"host_memory_cpu",return_value=HOST):
@@ -219,7 +234,7 @@ class Protection(unittest.TestCase):
         store = Mock()
         store.rest_left.return_value = 0
         with patch.object(supervisor.time,"monotonic",side_effect=lambda:clock[0]), \
-             patch.object(supervisor,"inventory",return_value=([supervisor.TEXT],["Ollama"],0,[])), \
+             patch.object(supervisor,"inventory",return_value=([supervisor.TEXT],["Ollama"],{},[])), \
              patch.object(supervisor,"exchange",return_value={"job":None}), \
              patch.object(supervisor.Nvidia,"__init__",return_value=None), \
              patch.object(supervisor.Nvidia,"sample",return_value=[CARD]), patch.object(supervisor,"Worker",Backlog), \

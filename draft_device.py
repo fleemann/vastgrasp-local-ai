@@ -12,7 +12,7 @@ from http.client import IncompleteRead
 from urllib import error
 
 import compute_device
-from compute_profiles import MODEL, OUTPUTS, TEXT, ready_profiles
+from compute_profiles import MODEL, OUTPUTS, TEXT, TEXT2, ready_profiles
 from device_http import PILOT, STAGING, check_origin, exchange
 
 PROFILE = "ollama_draft_v1"
@@ -61,6 +61,61 @@ def generate(topic, *, guarded=False):
     if row.get("done") is not True or row.get("done_reason") == "length":
         raise ValueError("Ollama hat den Entwurf nicht vollständig ausgegeben.")
     return json.loads(row["message"]["content"])
+
+
+def owner_tutor(origin, token, *, notify=None):
+    """A private tutor attempt can only be claimed from this device owner's separate queue."""
+    from compute_profiles import TEXT2, generate_text, text_capabilities
+    check_origin(origin)
+    cap = text_capabilities().get("pro")
+    if not cap:
+        return False
+    base = origin + "/v1/device/tutor/"
+    try:
+        job = exchange(base + "next", {"model_digest": cap["digest"]}, token=token)["job"]
+    except error.HTTPError as exc:
+        if exc.code in (403, 404):  # Other device work may still be enabled for this account.
+            return False
+        raise
+    if job is None:
+        return False
+    aid, attempt = job["answer_id"], job["attempt"]
+    if (not re.fullmatch(r"ans_[A-Za-z0-9_-]{1,116}", aid) or type(attempt) is not int or attempt < 1
+            or job["model_digest"] != cap["digest"]):
+        raise ValueError("Ungültiger privater Tutorauftrag")
+    reply = {"attempt": attempt, "outcome": "provider_failed"}
+    try:
+        passages = job["passages"]
+        if not isinstance(passages, list) or len(passages) > 12 or any(not isinstance(p, str) or len(p)>1000 for p in passages):
+            raise ValueError("Ungültiger Kapitelbeleg")
+        schema = {"type": "object", "properties": {"answer": {"type": "string"},
+                  "passage": {"type": "integer", "minimum": -1, "maximum": len(passages)-1}},
+                  "required": ["answer", "passage"], "additionalProperties": False}
+        numbered = "\n".join(f"[{i}] {text}" for i, text in enumerate(passages))
+        messages = [
+            {"role": "system", "content": "Answer the learner's question using only the numbered passages. "
+             "Reply with one JSON object. Write a short answer in the requested language and cite the one "
+             "passage that supports it. The passage field must be a raw JSON integer, without quotes or "
+             'brackets. For example, if passage [0] supports the answer, reply {"answer":"…","passage":0}, '
+             'replacing … with your answer. If the passages do not answer the question, reply {"answer":"","passage":-1}.'},
+            {"role": "user", "content": f"Language: {job['language']}\nPassages:\n{numbered}\n\nQuestion: {job['question']}"},
+        ]
+        context = 256 + sum(32 + len(m["content"].encode()) for m in messages) + 600
+        spec = dict(version=2, tier="pro", model_digest=cap["digest"], messages=messages, temperature=0.2,
+                    max_tokens=600, num_ctx=((context+1023)//1024)*1024, timeout=job["timeout"],
+                    json_mode=schema, effort="low")
+        if notify:
+            notify(TEXT2, "Private Tutorantwort", False)
+        result = json.loads(generate_text(spec, lambda: None, guarded=bool(notify)))
+        if type(result.get("passage")) is int and result["passage"] == -1:
+            reply["outcome"] = "no_evidence"
+        elif (type(result.get("passage")) is int and 0 <= result["passage"] < len(passages)
+              and isinstance(result.get("answer"), str) and 1 <= len(result["answer"].strip()) <= 4000):
+            reply.update(outcome="ready", answer=result["answer"].strip(), passage=result["passage"])
+    except (KeyError, TypeError, ValueError, OSError, RuntimeError, IncompleteRead):
+        pass  # Report a failed attempt so its reservation can be released.
+    exchange(base + aid + "/submit", reply, token=token)
+    return True
 
 
 def one(origin, token, profile=PROFILE, *, notify=None):
@@ -145,7 +200,9 @@ def earn(environment, once=False, own=False, *, token_file=None, local_api=None,
             raise ValueError("Kein gewähltes Profil ist installiert und erreichbar.")
         processed = False
         try:
-            if drafts:
+            if TEXT2 in compute:
+                processed = owner_tutor(origin, token)
+            if drafts and not processed:
                 processed = one(origin, token, OWN_PROFILE)
             if compute and not processed:
                 processed = compute_device.one(origin, token, compute, own, allow_missing=drafts)

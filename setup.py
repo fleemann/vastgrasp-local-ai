@@ -6,7 +6,7 @@ import subprocess
 import sys
 from urllib import error, request
 
-from compute_profiles import OUTPUTS, TEXT, ready_profiles
+from compute_profiles import OUTPUTS, TEXT, TEXT2, ready_profiles
 from device_http import NoRedirect, local_origin
 from draft_device import OWN_PROFILE, PROFILE, earn
 
@@ -76,9 +76,9 @@ def main():
     services = args.service
     if work and not services:
         desired = []
-        if not args.profile or set(args.profile).intersection((TEXT, PROFILE)):
+        if not args.profile or set(args.profile).intersection((TEXT, TEXT2, PROFILE)):
             desired.append("ollama")
-        if args.profile and any(p not in (TEXT, PROFILE) for p in args.profile):
+        if args.profile and any(p not in (TEXT, TEXT2, PROFILE) for p in args.profile):
             desired.append("comfyui")
         services = desired
     services = list(dict.fromkeys(services or SERVICES))

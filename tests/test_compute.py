@@ -1,6 +1,8 @@
 """Trust boundaries and Studio regression fixtures. Also run against the installed payload."""
 import hashlib
+import io
 import json
+import os
 import struct
 import sys
 import time
@@ -83,6 +85,75 @@ class Profiles(unittest.TestCase):
             info["ReferenceLatent"] = {}
             del info["CLIPLoader"]["input"]["required"]["clip_name"]
             self.assertEqual(p.ready_profiles(), [])
+
+    def test_digest_replaced_during_generation_discards_the_result(self):
+        spec = dict(TEXT, version=2, tier="pro", num_ctx=65536, effort="high", max_tokens=64000,
+                    timeout=120, json_mode={"type": "object"}, model_digest="a"*64)
+        cap = {"digest": "a"*64, "efforts": ["low", "medium", "high"], "num_ctx": 65536}
+        replacement = dict(cap, digest="b"*64)
+        response = io.BytesIO(b'{"message":{"content":"{}"},"done":true,"done_reason":"stop"}')
+        with (
+            patch.object(p, "tier_models", return_value={"pro": "fixture"}),
+            patch.object(p, "text_capabilities", side_effect=[{"pro": cap}, {"pro": replacement}]),
+            patch.object(p, "local_chat", return_value=response) as chat,
+            self.assertRaises(p.TextRejected) as rejected,
+        ):
+            p.generate_text(spec, lambda: None)
+        self.assertEqual(rejected.exception.reason, "unavailable")
+        request = json.loads(chat.call_args.args[0].data)
+        self.assertEqual(request["model"], "fixture")
+        self.assertEqual(request["think"], "high")
+        self.assertEqual(request["format"], spec["json_mode"])
+        self.assertEqual(request["options"]["num_ctx"], 65536)
+        self.assertEqual(request["options"]["num_predict"], 64000)
+        self.assertIs(request["truncate"], False)
+        self.assertIs(request["shift"], False)
+
+    def test_strict_tiers_require_local_manifest_and_keep_exact_context(self):
+        tags = [{"name": "tested-model", "digest": "a" * 64}]
+        info = {
+            "version": "0.12.6",
+            "capabilities": ["completion", "thinking"],
+            "model_info": {"general.architecture": "gptoss", "gptoss.context_length": 131072},
+        }
+        with patch.dict(os.environ, VG_OLLAMA_PRO_MODEL="", VG_OLLAMA_FLASH_MODEL=""):
+            self.assertEqual(p.text_capabilities(tags), {})
+        with (
+            patch.dict(
+                os.environ, VG_OLLAMA_PRO_MODEL="tested-model", VG_OLLAMA_FLASH_MODEL="", VG_OLLAMA_MAX_CONTEXT="65536"
+            ),
+            patch.object(p, "exchange", return_value=info),
+        ):
+            self.assertEqual(
+                p.text_capabilities(tags),
+                {"pro": {"num_ctx": 65536, "digest": "a" * 64, "efforts": ["low", "medium", "high"]}},
+            )
+            spec = dict(
+                TEXT,
+                version=2,
+                tier="pro",
+                num_ctx=65536,
+                effort="high",
+                max_tokens=64000,
+                timeout=1800,
+                json_mode={"type": "object"},
+                model_digest="a" * 64,
+            )
+            p.validate(p.TEXT2, spec, [])
+            with self.assertRaises(ValueError):
+                p.validate(p.TEXT2, dict(spec, num_ctx=64000), [])
+            with patch.object(p, "exchange", return_value=dict(info, version="0.12.5")):
+                self.assertEqual(p.text_capabilities(tags), {})
+            with patch.object(p, "exchange", return_value=dict(info, remote_host="cloud.example")):
+                self.assertEqual(p.text_capabilities(tags), {})
+            with (
+                patch.object(p, "text_capabilities", return_value={"pro": {"digest": "b" * 64}}),
+                self.assertRaises(p.TextRejected),
+            ):
+                p.generate_text(spec, lambda: None)
+        with patch.object(device, "text_capabilities", return_value={}), patch.object(device, "exchange") as net:
+            self.assertFalse(device.one(PILOT, None, [p.TEXT2], True))
+            net.assert_not_called()
 
     def test_safe_storage(self):
         key = "compute/ct_demo/in-0.blob"

@@ -25,13 +25,14 @@ Für Windows ist ein MSI für x64 vorbereitet. Für macOS ist der Paketbau vorbe
 
 ## Gekoppeltes Gerät für Generierungsaufträge
 
-Der Paketstand aus diesem Checkout enthält die drei Profile unten. Der Client prüft die lokalen Dienste vor jeder Abfrage. `vastgrasp --check` im Ubuntu-Paket und `python3 setup.py --check` im Quellpaket geben die verfügbaren Compute- und Entwurfsprofile als JSON aus. Die Prüfung braucht keinen Geräteschlüssel.
+Der Paketstand aus diesem Checkout enthält die unten aufgeführten Profile. Der Client prüft die lokalen Dienste vor jeder Abfrage. `vastgrasp --check` im Ubuntu-Paket und `python3 setup.py --check` im Quellpaket geben die verfügbaren Compute- und Entwurfsprofile als JSON aus. Die Prüfung braucht keinen Geräteschlüssel.
 
-Wenn du deine NVIDIA-GPU für Textaufträge einsetzen möchtest, führe auf dem gekoppelten Rechner einmal `ollama run qwen2.5:7b "Antworte nur mit OK."` und danach `ollama ps` aus. Die Spalte **PROCESSOR** zeigt den tatsächlich verwendeten GPU-Anteil. Bei `100% CPU` prüfe die unterstützte Treiberversion und bei Docker die GPU-Freigabe des Ollama-Containers. [Ollama-Hardwareunterstützung](https://docs.ollama.com/gpu) · [Ollama in Docker](https://docs.ollama.com/docker)
+Wenn du deine NVIDIA-GPU für V1-Textaufträge einsetzen möchtest, führe auf dem gekoppelten Rechner einmal `ollama run qwen2.5:7b "Antworte nur mit OK."` und danach `ollama ps` aus. Die Spalte **PROCESSOR** zeigt den tatsächlich verwendeten GPU-Anteil. Bei `100% CPU` prüfe die unterstützte Treiberversion und bei Docker die GPU-Freigabe des Ollama-Containers. [Ollama-Hardwareunterstützung](https://docs.ollama.com/gpu) · [Ollama in Docker](https://docs.ollama.com/docker)
 
 | Profil | Lokaler Dienst | Bereitzustellende Modelle |
 |---|---|---|
 | `ollama_text_v1` und Kursentwürfe | Ollama auf Port 11434 | `ollama pull qwen2.5:7b` |
+| `ollama_text_v2` | Ollama ab 0.12.6 auf Port 11434 | Lokal installiertes Modell mit serverseitiger Digest-Freigabe für Flash oder Pro |
 | `flux_image_v1` | ComfyUI auf Port 8188 | `diffusion_models/flux-2-klein-4b-fp8.safetensors`, `text_encoders/qwen_3_4b.safetensors`, `vae/flux2-vae.safetensors` |
 | `ltx_video_v1` | ComfyUI auf Port 8188 | `diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors`, `text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors`, `vae/ltx-2.5-video-vae-bf16.safetensors`, `vae/ltx-2.5-audio-vae-bf16.safetensors`, `latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors` |
 
@@ -45,6 +46,8 @@ Für eine einzelne Installation oder einen Container sind Geräteprüfung und ei
 vastgrasp --check
 vastgrasp --own --profile flux_image_v1 --once --secret-file /run/secrets/device-token
 ```
+
+Für `ollama_text_v2` wählt der Gerätebetreiber mit `VG_OLLAMA_FLASH_MODEL` oder `VG_OLLAMA_PRO_MODEL` ein bereits installiertes lokales Modell. `VG_OLLAMA_MAX_CONTEXT` begrenzt dessen angebotenen Kontext zusätzlich. Der Worker meldet den lokalen Manifest-Digest, die Kontextgröße und die unterstützten Denkstufen. Die Plattform prüft ihre eigene Freigabeliste für den gebuchten Tier bei Zuteilung und Abnahme. Ohne Freigabe kann das Gerät diesen Auftrag nicht übernehmen. Ein einzelner erfolgreicher Testauftrag ist keine Qualitätsfreigabe.
 
 Ohne `--profile` berücksichtigt der Client alle erkannten Profile einschließlich der bisherigen Kursentwürfe. Ohne `--once` läuft die Abfrage weiter. Für die Testplattform ergänze `--staging`. Das Ubuntu-Paket und den isolierten Container-Test beschreibt die [Paketbauanleitung](packaging/README.md).
 

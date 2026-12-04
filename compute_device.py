@@ -4,9 +4,22 @@ import re
 import threading
 import time
 from datetime import datetime
+from http.client import HTTPException
 from urllib import error
 
-from compute_profiles import OUTPUTS, TEXT, generate_media, generate_text, output_limit, still_png, upload_ref, validate
+from compute_profiles import (
+    OUTPUTS,
+    TEXT,
+    TEXT2,
+    TextRejected,
+    text_capabilities,
+    generate_media,
+    generate_text,
+    output_limit,
+    still_png,
+    upload_ref,
+    validate,
+)
 from device_http import blob, check_origin, exchange, retry, signed_url
 
 
@@ -51,13 +64,15 @@ class Lease:
 
     def renew(self):
         try:
-            while not self.closed.wait(min(15, self.duration / 3)):
+            while not self.closed.wait(max(0.1, min(15, self.duration / 3))):
                 self.check()
                 reply = retry(self.heartbeat, self.check)
                 if "deadline" in reply:
                     self.duration = remaining(reply["deadline"])
                 self.expires = time.monotonic() + self.duration
-        except Exception:
+        except Exception as exc:
+            if isinstance(exc, error.HTTPError):
+                exc.close()
             self.failed.set()
 
     def __enter__(self):
@@ -75,10 +90,22 @@ def one(origin, token, profiles, own_only, *, allow_missing=False, notify=None):
         return False
     base = origin + "/v1/device/compute/"
     offer = {"profiles": profiles, "own_only": own_only}
+    if TEXT2 in profiles:
+        caps = text_capabilities()
+        if caps:
+            offer["text_caps"] = caps
+        else:
+            offer["profiles"] = [p for p in profiles if p != TEXT2]
+            if not offer["profiles"]:
+                return False
     try:
         job = exchange(base + "next", offer, token)["job"]
     except error.HTTPError as exc:
         # Older servers still serve drafts.
+        if exc.code == 422 and "text_caps" in offer:
+            exc.close()
+            legacy = [p for p in profiles if p != TEXT2]
+            return one(origin, token, legacy, own_only, allow_missing=allow_missing, notify=notify) if legacy else False
         if exc.code == 404 and allow_missing:
             return False
         raise
@@ -86,18 +113,28 @@ def one(origin, token, profiles, own_only, *, allow_missing=False, notify=None):
         return False
     task = identifier(job, "task_id", "ct")
     profile = job.get("profile")
-    if profile not in profiles or type(job.get("credits")) is not int or job["credits"] < 0 or (own_only and job["credits"]):
+    if (
+        profile not in offer["profiles"]
+        or type(job.get("credits")) is not int
+        or job["credits"] < 0
+        or (own_only and job["credits"])
+    ):
         raise ValueError("Unerwartetes Rechenangebot.")
     claim = exchange(base + task + "/claim", offer, token, limit=1024*1024)
     attempt = identifier(claim, "attempt_id", "ca")
     if claim.get("profile") != profile or claim.get("task_id", task) != task:
         raise ValueError("Zuteilung stimmt nicht mit dem Angebot überein.")
     spec, inputs = claim.get("spec"), claim.get("inputs")
-    validate(profile, spec, inputs)
+    route = base + attempt + "/"
+    try:
+        validate(profile, spec, inputs)
+    except ValueError:
+        if profile == TEXT2:
+            retry(lambda: exchange(route + "reject", {"reason": "unavailable"}, token))
+        raise
     keys = [f"compute/{task}/in-{index}.blob" for index in range(len(inputs))]
     for item, key in zip(inputs, keys):
         signed_url(item.get("url"), origin, "GET", key)
-    route = base + attempt + "/"
     media_type, limit = OUTPUTS[profile][0], output_limit(profile, spec)
     with Lease(lambda: exchange(route + "heartbeat", {}, token, timeout=5), claim.get("deadline")) as lease:
         names = []
@@ -108,8 +145,21 @@ def one(origin, token, profiles, own_only, *, allow_missing=False, notify=None):
             names.append(upload_ref(still_png(data), lease.check))
         if notify is not None:
             notify(profile, None, job["credits"] > 0)
-        if profile == TEXT:
-            result = generate_text(spec, lease.check, guarded=notify is not None)
+        if profile in (TEXT, TEXT2):
+            try:
+                result = generate_text(spec, lease.check, guarded=notify is not None)
+            except (OSError, ValueError, HTTPException, RuntimeError) as exc:
+                if profile == TEXT2:
+                    if isinstance(exc, TextRejected):
+                        reason = exc.reason
+                    elif isinstance(exc, TimeoutError):
+                        reason = "timeout"
+                    elif isinstance(exc, (OSError, RuntimeError)):
+                        reason = "unavailable"
+                    else:
+                        reason = "incomplete"
+                    retry(lambda: exchange(route + "reject", {"reason": reason}, token))
+                raise
         else:
             result = generate_media(profile, spec, names, lease.check,
                                     notify=(lambda p, pid: notify(p, pid, job["credits"] > 0)) if notify else None)
@@ -124,7 +174,14 @@ def one(origin, token, profiles, own_only, *, allow_missing=False, notify=None):
                            limit=4096, check=lease.check), lease.check)
     lease.check()
     # A committed submit may lose its response and close the lease. Replay that same attempt.
-    receipt = retry(lambda: exchange(route + "submit", {}, token))
+    try:
+        receipt = retry(lambda: exchange(route + "submit", {}, token))
+    except error.HTTPError as exc:
+        if profile == TEXT2 and exc.code == 422:
+            exc.close()
+            reason = "schema" if spec["json_mode"] is not False else "incomplete"
+            retry(lambda: exchange(route + "reject", {"reason": reason}, token))
+        raise
     if receipt.get("received") is not True:
         raise ValueError("Abgabe nicht bestätigt.")
     print(f"{profile} abgegeben. Abnahme ausstehend.", flush=True)
