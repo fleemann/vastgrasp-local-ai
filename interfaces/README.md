@@ -30,7 +30,7 @@ Der Client meldet über `POST /v1/device/compute/next` die erkannten `profiles` 
 
 | Parameter | Gerätegrenze |
 |---|---|
-| Bild und Video | Breite und Höhe je 256–1920, Vielfache von 16. Bild bis 1920 × 1088 Pixel Fläche, Video bis 1280 × 736 Pixel Fläche. Seed von 0 bis 2⁵³−1. |
+| Bild und Video | Breite und Höhe je 128–1920, Vielfache von 16. Bild bis 1920 × 1088 Pixel Fläche, Video bis 1280 × 736 Pixel Fläche. Seed von 0 bis 2⁵³−1. |
 | FLUX | Bis zu drei PNGs in der Reihenfolge der Zuteilung. Höchstens 16 MiB pro Referenz und PNG-Ergebnis. |
 | LTX | Genau ein PNG. 9–289 Frames in Schritten von acht, 1–30 fps, höchstens zwölf Sekunden nach der Formel `frames - 1 <= fps * 12`. Das zweistufige Modell rundet beide Ausgabemaße auf Vielfache von 64 ab. Höchstens 64 MiB MP4. |
 | Ollama | 1–64 Nachrichten der Rollen system, user, assistant. Je Nachricht maximal 65.536 Zeichen, insgesamt 96 KiB UTF-8. Temperatur 0–2, `max_tokens` 1–16.384, `json_mode` boolesch. UTF-8-Ausgabe bis `min(256 KiB, 256 + 32 × max_tokens)` Bytes. |

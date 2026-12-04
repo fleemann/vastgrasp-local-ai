@@ -62,7 +62,7 @@ def validate(profile, spec, inputs):
             or not integer(spec["seed"], 0, 2**53 - 1)):
         raise ValueError("Ungültige Bildparameter.")
     w, h = spec["width"], spec["height"]
-    if (not all(integer(v, 256, 1920) and v % 16 == 0 for v in (w, h))
+    if (not all(integer(v, 128, 1920) and v % 16 == 0 for v in (w, h))
             or w * h > 1920 * 1088 or len(inputs) > 3):
         raise ValueError("Bildgröße oder Referenzanzahl überschreitet das Limit.")
     if profile == LTX and (len(inputs) != 1 or not plain(spec["negative"], 8000, empty=True)

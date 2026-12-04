@@ -40,6 +40,8 @@ class Profiles(unittest.TestCase):
 
     def test_wire_limits(self):
         p.validate(p.FLUX, dict(IMAGE, prompt="陽"*16000, seed=2**53-1), [REF]*3)
+        p.validate(p.FLUX, dict(IMAGE, width=128, height=128), [])
+        p.validate(p.LTX, dict(VIDEO, width=128, height=128), [REF])
         p.validate(p.LTX, dict(VIDEO, negative="陽"*8000), [REF])
         p.validate(p.TEXT, dict(TEXT, messages=[{"role": "user", "content": "ö"*49152}]), [])
         self.assertEqual(p.output_limit(p.LTX, VIDEO), 64*1024**2)
@@ -48,7 +50,7 @@ class Profiles(unittest.TestCase):
         self.assertEqual(p.output_limit(p.TEXT, dict(TEXT, max_tokens=1)), 288)
         for profile, spec, inputs in [
             (p.FLUX, dict(IMAGE, width=1936), []), (p.FLUX, dict(IMAGE, height=1104), []),
-            (p.FLUX, dict(IMAGE, width=240), []), (p.FLUX, dict(IMAGE, seed=True), []),
+            (p.FLUX, dict(IMAGE, width=112), []), (p.FLUX, dict(IMAGE, seed=True), []),
             (p.FLUX, dict(IMAGE, seed=2**53), []), (p.FLUX, dict(IMAGE, prompt="\0"), []),
             (p.FLUX, IMAGE, [REF]*4), (p.FLUX, IMAGE, [dict(REF, path="image.png")]),
             (p.LTX, dict(VIDEO, height=752), [REF]), (p.LTX, VIDEO, []),
