@@ -20,6 +20,10 @@ services:
       - "127.0.0.1:8188:8188"
     volumes:
       - ./models/checkpoints:/opt/comfy/models/checkpoints:ro
+      - ./models/diffusion_models:/opt/comfy/models/diffusion_models:ro
+      - ./models/text_encoders:/opt/comfy/models/text_encoders:ro
+      - ./models/vae:/opt/comfy/models/vae:ro
+      - ./models/latent_upscale_models:/opt/comfy/models/latent_upscale_models:ro
       - comfy-output:/opt/comfy/output
       - comfy-user:/opt/comfy/user
     security_opt:

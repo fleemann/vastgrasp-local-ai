@@ -1,0 +1,133 @@
+"""Trust boundaries and Studio regression fixtures. Also run against the installed payload."""
+import hashlib
+import json
+import struct
+import sys
+import time
+import unittest
+import zlib
+from pathlib import Path
+from unittest.mock import patch
+from urllib import parse
+
+if sys.flags.isolated:
+    sys.path.insert(0, "/usr/lib/vastgrasp")
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import compute_device as device
+import compute_profiles as p
+from compute_graphs import flux_graph, video_graph
+from device_http import PILOT, R2_HOST, signed_url
+
+IMAGE = dict(prompt="Bild", seed=1, width=1920, height=1088)
+VIDEO = dict(IMAGE, negative="", width=1280, height=736, fps=24, frames=289)
+TEXT = dict(messages=[{"role": "user", "content": "Grün?"}], temperature=0, max_tokens=16384, json_mode=False)
+REF = {"url": None, "sha256": "0"*64, "size": p.INPUT_LIMIT, "media_type": "image/png"}
+
+
+def digest(payload):
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+class Profiles(unittest.TestCase):
+    def test_native_graphs(self):
+        # Hashes of the original Studio graphs for these inputs, including all sampler edges.
+        flux = flux_graph("prompt", 777, 1920, 1088, ["a.png", "b.png", "c.png"], "story")
+        self.assertEqual(digest(flux), "0cd9a458c30c1c9eb286153404779ed6692ddb02fe5ec99faa5227eb83a7f6a1")
+        ltx = video_graph("move", "negative", 777, 1280, 720, 289, 24, ["a.png"], "course_ltx25_i2v")
+        self.assertEqual(digest(ltx), "a7e4c01b48512815ba4972d4fd3a0eee04121ab10b097a6f0af842c3e127d710")
+
+    def test_wire_limits(self):
+        p.validate(p.FLUX, dict(IMAGE, prompt="陽"*16000, seed=2**53-1), [REF]*3)
+        p.validate(p.LTX, dict(VIDEO, negative="陽"*8000), [REF])
+        p.validate(p.TEXT, dict(TEXT, messages=[{"role": "user", "content": "ö"*49152}]), [])
+        self.assertEqual(p.output_limit(p.LTX, VIDEO), 64*1024**2)
+        self.assertEqual(p.output_limit(p.FLUX, IMAGE), 16*1024**2)
+        self.assertEqual(p.output_limit(p.TEXT, TEXT), 256*1024)
+        self.assertEqual(p.output_limit(p.TEXT, dict(TEXT, max_tokens=1)), 288)
+        for profile, spec, inputs in [
+            (p.FLUX, dict(IMAGE, width=1936), []), (p.FLUX, dict(IMAGE, height=1104), []),
+            (p.FLUX, dict(IMAGE, width=240), []), (p.FLUX, dict(IMAGE, seed=True), []),
+            (p.FLUX, dict(IMAGE, seed=2**53), []), (p.FLUX, dict(IMAGE, prompt="\0"), []),
+            (p.FLUX, IMAGE, [REF]*4), (p.FLUX, IMAGE, [dict(REF, path="image.png")]),
+            (p.LTX, dict(VIDEO, height=752), [REF]), (p.LTX, VIDEO, []),
+            (p.LTX, dict(VIDEO, fps=23), [REF]), (p.LTX, dict(VIDEO, frames=18), [REF]),
+            (p.LTX, dict(VIDEO, fps=31), [REF]), (p.LTX, dict(VIDEO, negative="a"*8001), [REF]),
+            (p.FLUX, dict(IMAGE, workflow={}), []), (p.TEXT, dict(TEXT, model="another"), []),
+            (p.TEXT, dict(TEXT, max_tokens=16385), []), (p.TEXT, dict(TEXT, temperature=float("nan")), []),
+            (p.TEXT, dict(TEXT, messages=[{"role": "tool", "content": "OK"}]), []),
+            (p.TEXT, dict(TEXT, messages=[{"role": "user", "content": "a"*65537}]), []),
+            (p.TEXT, dict(TEXT, messages=[{"role": "user", "content": "ö"*49153}]), []),
+        ]:
+            with self.subTest(profile=profile), self.assertRaises(ValueError):
+                p.validate(profile, spec, inputs)
+
+    def test_incomplete_inventory(self):
+        graph = flux_graph("x", 0, 256, 256, ["a.png"], "sample")
+        info = {n["class_type"]: {"input": {"required": {}}} for n in graph.values()}
+        for n in graph.values():
+            for key, name in n["inputs"].items():
+                if isinstance(name, str) and name.endswith(".safetensors"):
+                    info[n["class_type"]]["input"]["required"][key] = ["COMBO", {"options": [name]}]
+        def probe(url, **kwargs):
+            if url.endswith("/tags"):
+                return {"models": [{"name": "other"}]}
+            return info
+        with patch.object(p, "exchange", side_effect=probe):
+            self.assertEqual(p.ready_profiles(), [p.FLUX])
+            del info["ReferenceLatent"]
+            self.assertEqual(p.ready_profiles(), [])
+            info["ReferenceLatent"] = {}
+            del info["CLIPLoader"]["input"]["required"]["clip_name"]
+            self.assertEqual(p.ready_profiles(), [])
+
+    def test_safe_storage(self):
+        key = "compute/ct_demo/in-0.blob"
+        query = {"X-Amz-Algorithm": "AWS4-HMAC-SHA256", "X-Amz-Credential": "test/20261204/auto/s3/aws4_request",
+                 "X-Amz-Date": "20261204T010000Z", "X-Amz-Expires": "120", "X-Amz-SignedHeaders": "host",
+                 "X-Amz-Signature": "a"*64}
+        url = f"https://{R2_HOST}/bucket/{key}?" + parse.urlencode(query)
+        self.assertEqual(signed_url(url, PILOT, "GET", key), url)
+        for candidate in (url.replace(R2_HOST, "127.0.0.1"), url.replace(R2_HOST, "user@" + R2_HOST),
+                          url.replace(R2_HOST, R2_HOST + ".example"), url.replace("https:", "http:"),
+                          url.replace(key, "elsewhere"), url.replace("in-0", "..%2Fin-0"),
+                          url + "#extra", url + "\n", url.split("?")[0]):
+            with self.assertRaises(ValueError):
+                signed_url(candidate, PILOT, "GET", key)
+        with self.assertRaises(ValueError):
+            signed_url(url, PILOT, "PUT", key, 10)
+
+    def test_png_and_ref_integrity(self):
+        def chunk(kind, payload):
+            return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind+payload))
+        header = chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+        tail = chunk(b"IDAT", zlib.compress(b"\0"*4)) + chunk(b"IEND", b"")
+        clean = p.PNG + header + tail
+        self.assertEqual(p.still_png(p.PNG + header + chunk(b"tEXt", b"notes\0sample") + tail), clean)
+        for data in (clean[:-1], p.PNG + header + chunk(b"acTL", b"\0"*8) + tail, clean + b"tail"):
+            with self.assertRaises(ValueError):
+                p.still_png(data)
+        with self.assertRaises(ValueError):
+            p.still_png(clean, (256, 256))
+        offer = {"job": {"profile": p.FLUX, "task_id": "ct_test", "credits": 0}}
+        claim = {"attempt_id": "ca_test", "profile": p.FLUX, "inputs": [dict(REF, size=len(clean))],
+                 "spec": IMAGE, "deadline": time.time()+60}
+        with (patch.object(device, "exchange", side_effect=[offer, claim]) as api,
+              patch.object(device, "signed_url"), patch.object(device, "blob", return_value=clean),
+              patch.object(device, "upload_ref") as upload, self.assertRaises(ValueError)):
+            device.one(PILOT, None, [p.FLUX], True)
+        upload.assert_not_called()
+        self.assertEqual(api.call_count, 2)
+
+    def test_revoked_lease(self):
+        def revoke():
+            raise RuntimeError("closed")
+        with device.Lease(revoke, time.time() + 0.3) as lease:
+            self.assertTrue(lease.failed.wait(1))
+            with self.assertRaises(RuntimeError):
+                lease.check()
+
+
+if __name__ == "__main__":
+    unittest.main()

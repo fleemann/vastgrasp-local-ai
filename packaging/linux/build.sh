@@ -24,7 +24,7 @@ name=$app
 runtime=$runtime
 sdk=org.freedesktop.Sdk/x86_64/25.08
 EOF
-install -m644 "$root/setup.py" "$root/draft_device.py" "$root/packaging/device.py" "$build/files/lib/vastgrasp/"
+python3 "$root/packaging/payload.py" "$build/files/lib/vastgrasp"
 cat > "$build/files/bin/vastgrasp" <<'EOF'
 #!/bin/sh
 exec /usr/bin/python3 -I /app/lib/vastgrasp/device.py "$@"

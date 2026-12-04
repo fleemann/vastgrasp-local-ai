@@ -6,6 +6,10 @@ import subprocess
 import sys
 from urllib import error, request
 
+from compute_profiles import OUTPUTS, TEXT, ready_profiles
+from device_http import NoRedirect, local_origin
+from draft_device import OWN_PROFILE, PROFILE, earn
+
 ROOT = Path(__file__).resolve().parent
 SERVICES = {
     "ollama": ("http://127.0.0.1:11434/api/version", "version"),
@@ -13,14 +17,9 @@ SERVICES = {
 }
 
 
-class LocalOnly(request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 def available(service):
     url, field = SERVICES[service]
-    opener = request.build_opener(request.ProxyHandler({}), LocalOnly())
+    opener = request.build_opener(request.ProxyHandler({}), NoRedirect())
     try:
         with opener.open(url, timeout=3) as reply:
             data = json.loads(reply.read(65536))
@@ -35,22 +34,54 @@ def available(service):
     raise ValueError(f"{url} liefert keine passende Dienstantwort. Bitte die Portbelegung prüfen.")
 
 
+def add_work_options(parser):
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--own", action="store_true", help="Aufträge ausschließlich für das eigene Konto berechnen")
+    mode.add_argument("--earn", action="store_true", help="Eigene und freigegebene Aufträge übernehmen")
+    parser.add_argument("--staging", action="store_true", help="Mit der VastGrasp-Testplattform koppeln")
+    parser.add_argument("--once", action="store_true", help="Einmal nach einem Auftrag sehen")
+    parser.add_argument("--check", action="store_true", help="Installierte Profile als JSON ausgeben")
+    parser.add_argument("--token-file", "--secret-file", metavar="DATEI", help="Geräteschlüssel aus einer gemounteten Datei lesen")
+    parser.add_argument("--profile", action="append", choices=[*OUTPUTS, PROFILE], help="Nur dieses Profil abfragen (wiederholbar)")
+    parser.add_argument("--local-api", type=local_origin, metavar="LOOPBACK", help="Isolierte Test-API auf 127.0.0.1")
+
+
+def run_worker(args, prepare=False):
+    earn("staging" if args.staging else "pilot", args.once, own=args.own, token_file=args.token_file,
+         local_api=args.local_api, profiles=args.profile, prepare=prepare)
+
+
+def report_profiles():
+    ready = ready_profiles()
+    print(json.dumps({"profiles": ready, "draft_profiles": [OWN_PROFILE, PROFILE] if TEXT in ready else []}))
+
+
+def validate_options(parser, args):
+    if args.staging and args.local_api:
+        parser.error("--staging und --local-api schließen sich aus")
+    if any((args.once, args.staging, args.local_api, args.token_file, args.profile)) and not (args.own or args.earn):
+        parser.error("Arbeitsoptionen benötigen --own oder --earn")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--service", choices=SERVICES, action="append", help="Nur diesen Dienst starten")
     parser.add_argument("--nvidia", action="store_true", help="NVIDIA-GPU in neuen Containern verwenden")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--own", action="store_true", help="Aufträge ausschließlich für das eigene Konto berechnen")
-    mode.add_argument("--earn", action="store_true", help="Ollama starten und Entwurfsaufträge übernehmen")
-    parser.add_argument("--staging", action="store_true", help="Mit der VastGrasp-Testplattform koppeln")
-    parser.add_argument("--once", action="store_true", help="Einmal nach einem Auftrag sehen")
+    add_work_options(parser)
     args = parser.parse_args()
+    validate_options(parser, args)
+    if args.check:
+        return report_profiles()
     work = args.earn or args.own
-    if (args.staging or args.once) and not work:
-        parser.error("--staging und --once gehören zu --own oder --earn")
-    if work and args.service and "ollama" not in args.service:
-        parser.error("Der Arbeitsmodus benötigt Ollama")
-    services = list(dict.fromkeys(args.service or (["ollama"] if work else SERVICES)))
+    services = args.service
+    if work and not services:
+        desired = []
+        if not args.profile or set(args.profile).intersection((TEXT, PROFILE)):
+            desired.append("ollama")
+        if args.profile and any(p not in (TEXT, PROFILE) for p in args.profile):
+            desired.append("comfyui")
+        services = desired
+    services = list(dict.fromkeys(services or SERVICES))
     pending = [service for service in services if not available(service)]
     if pending:
         compose = ["docker", "compose", "-f", "compose.yaml"]
@@ -62,8 +93,7 @@ def main():
             raise RuntimeError(f"{name} ist nach dem Start nicht erreichbar.")
         print(f"{name} bereit: {SERVICES[name][0]}")
     if work:
-        from draft_device import earn
-        earn("staging" if args.staging else "pilot", args.once, own=args.own)
+        run_worker(args, prepare="ollama" in services)
 
 
 if __name__ == "__main__":

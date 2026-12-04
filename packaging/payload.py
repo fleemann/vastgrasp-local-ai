@@ -1,0 +1,20 @@
+"""Stage the allowlisted Python payload shared by all native installers."""
+from pathlib import Path
+import shutil
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+FILES = ("setup.py", "draft_device.py", "compute_device.py", "compute_graphs.py",
+         "compute_profiles.py", "device_http.py", "packaging/device.py")
+
+
+def stage(destination):
+    destination.mkdir(parents=True, exist_ok=True)
+    for name in FILES:
+        path = destination / Path(name).name
+        shutil.copyfile(ROOT / name, path)
+        path.chmod(0o644)
+
+
+if __name__ == "__main__":
+    stage(Path(sys.argv[1]))

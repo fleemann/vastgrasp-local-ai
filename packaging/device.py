@@ -1,43 +1,47 @@
-"""Interactive launcher installed by the native VastGrasp packages."""
+"""Desktop and noninteractive entry point for installed VastGrasp clients."""
+import argparse
 from pathlib import Path
 import sys
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from draft_device import earn
-from setup import available
+from setup import add_work_options, available, report_profiles, run_worker, validate_options
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_work_options(parser)
+    args = parser.parse_args()
+    validate_options(parser, args)
+    if args.check:
+        return report_profiles()
+    if args.own or args.earn:
+        return run_worker(args)
     print("VastGrasp · Lokale KI")
-    if len(sys.argv) == 2 and sys.argv[1] == "--check":
-        if not available("ollama"):
-            sys.exit("Ollama ist auf diesem Rechner noch nicht gestartet.")
-        print("Ollama ist erreichbar.")
-        return
-    print("1  Nur eigene Kursentwürfe berechnen")
-    print("2  Auch fremde Kursentwürfe berechnen und Tokens verdienen")
+    print("1  Nur eigene Entwürfe und Generierungsaufträge berechnen")
+    print("2  Auch freigegebene Fremdaufträge berechnen und Credits verdienen")
     print("0  Beenden")
     choice = input("Auswahl: ").strip()
     if choice not in {"1", "2"}:
         return
-    if not available("ollama"):
-        print("Installiere und starte Ollama von https://ollama.com/download.")
-        print("Öffne VastGrasp anschließend erneut.")
-        return
-    print("Beim ersten Auftrag kann das Textmodell mehrere GB Speicher benötigen.")
-    earn("pilot", once=False, own=choice == "1")
+    args.own = choice == "1"
+    ollama = available("ollama")
+    if not ollama and not available("comfyui"):
+        sys.exit("Starte Ollama oder ComfyUI auf diesem Rechner und öffne VastGrasp erneut.")
+    if ollama:
+        print("Beim ersten Start kann das Textmodell mehrere GB Speicher benötigen.")
+    run_worker(args, prepare=ollama)
 
 
 if __name__ == "__main__":
     try:
         main()
     except (KeyboardInterrupt, EOFError):
-        pass
+        sys.exit(130)
     except HTTPError as exc:
-        print(f"Verbindung abgewiesen (HTTP {exc.code}). Prüfe die Gerätefreigabe.")
-    except (URLError, OSError, ValueError, RuntimeError) as exc:
-        print(f"VastGrasp konnte den Client nicht starten: {exc}")
+        sys.exit(f"Verbindung abgewiesen (HTTP {exc.code}). Prüfe die Gerätefreigabe.")
+    except (OSError, ValueError, RuntimeError):
+        sys.exit("Auftrag fehlgeschlagen. Prüfe Gerätefreigabe, lokale Dienste und Profilgrenzen.")
     if len(sys.argv) == 1 and sys.stdin.isatty():
         try:
             input("Eingabetaste zum Schließen.")

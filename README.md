@@ -1,6 +1,6 @@
 # VastGrasp · Lokale KI
 
-Mit diesem Paket kannst du einen Kursentwurf auf deinem Rechner erzeugen. Es enthält Installationsanleitungen, zwei Beispielworkflows und die lokalen HTTP-Schnittstellen. Zum Ausprobieren brauchst du kein VastGrasp-Konto.
+Mit diesem Paket kannst du Kursentwürfe erstellen und deinen Rechner für Text-, Bild- und Videoaufträge koppeln. Es enthält Installationsanleitungen, zwei Beispielworkflows und die lokalen HTTP-Schnittstellen. Zum Ausprobieren brauchst du kein VastGrasp-Konto.
 
 ## Installation
 
@@ -13,11 +13,34 @@ flatpak install --user --from https://vastgrasp.com/downloads/VastGrasp.flatpakr
 flatpak run com.vastgrasp.LocalAI
 ```
 
-Wähle beim Start **1** für eigene Kursentwürfe oder **2**, um auch für andere Konten zu rechnen. Melde dich auf VastGrasp an, kopple den Rechner unter „Meine Geräte“ und füge den Schlüssel bei der verdeckten Abfrage ein. Dafür muss dein Konto die Gerätefreigabe haben. Das Modell benötigt beim ersten Start mehrere GB. Mit Strg+C kannst du den Client beenden und unter „Meine Geräte“ den Schlüssel widerrufen. Deinstalliere die Anwendung in der Softwareverwaltung oder mit `flatpak uninstall --user com.vastgrasp.LocalAI`.
+Wähle beim Start **1** für eigene Aufträge oder **2**, um auch freigegebene Aufträge anderer Konten zu bearbeiten. Melde dich auf VastGrasp an, kopple den Rechner unter „Meine Geräte“ und füge den Schlüssel bei der verdeckten Abfrage ein. Dafür muss dein Konto die Gerätefreigabe haben. Das Modell benötigt beim ersten Start mehrere GB. Mit Strg+C kannst du den Client beenden und unter „Meine Geräte“ den Schlüssel widerrufen. Deinstalliere die Anwendung in der Softwareverwaltung oder mit `flatpak uninstall --user com.vastgrasp.LocalAI`.
 
 Flatpak prüft Pakete und Updates gegen den Linux-Releaseschlüssel. Den ersten Vertrauensanker erhält die Softwareverwaltung mit der über HTTPS geladenen Installerdatei. Öffentlicher Fingerabdruck: `781E BBEF CE33 5EB9 6508 25E8 3C49 6CCF 853C CB74`. [Öffentlicher Schlüssel](packaging/linux/release-key.asc) · [Videoanleitung](https://vastgrasp.com/#lokale-ki)
 
 Für Windows ist ein MSI für x64 vorbereitet. Für macOS ist der Paketbau vorbereitet. Die Downloadlinks erscheinen nach der jeweiligen nativen Signaturprüfung und Installationsabnahme.
+
+## Gekoppeltes Gerät für Generierungsaufträge
+
+Der Paketstand aus diesem Checkout enthält die drei Profile unten. Der Client prüft die lokalen Dienste vor jeder Abfrage. `vastgrasp --check` im Ubuntu-Paket und `python3 setup.py --check` im Quellpaket geben die verfügbaren Compute- und Entwurfsprofile als JSON aus. Die Prüfung braucht keinen Geräteschlüssel.
+
+| Profil | Lokaler Dienst | Bereitzustellende Modelle |
+|---|---|---|
+| `ollama_text_v1` und Kursentwürfe | Ollama auf Port 11434 | `ollama pull qwen2.5:7b` |
+| `flux_image_v1` | ComfyUI auf Port 8188 | `diffusion_models/flux-2-klein-4b-fp8.safetensors`, `text_encoders/qwen_3_4b.safetensors`, `vae/flux2-vae.safetensors` |
+| `ltx_video_v1` | ComfyUI auf Port 8188 | `diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors`, `text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors`, `vae/ltx-2.5-video-vae-bf16.safetensors`, `vae/ltx-2.5-audio-vae-bf16.safetensors`, `latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors` |
+
+Die Dateipfade beziehen sich auf den Modellordner von ComfyUI, im Compose-Paket auf `models/`. Der Client erkennt auch die lokale Video-VAE `vae/ltx-2.5-video-vae-conv-bf16.safetensors`. Verwende die Kernknoten der im Kit festgelegten ComfyUI-Version. Der Betreiber stellt die lizenzierten Modellgewichte selbst bereit. Für einen neuen GPU-Dienst im Quellpaket eignet sich `sh start.sh --service comfyui --nvidia`. Bereits laufende Dienste bleiben über Loopback erreichbar. ComfyUI verwaltet die hochgeladenen Referenzen und die erzeugten Dateien in seinen lokalen Eingabe- und Ausgabeverzeichnissen. Plane dort freien Speicher und die gewünschte Aufbewahrung ein.
+
+Mit `--own` bearbeitet das Gerät ausschließlich eigene Aufträge. `--earn` umfasst auch ausdrücklich freigegebene Fremdaufträge. Fremde erhalten den zugeteilten Prompt und die zugehörigen freigegebenen PNG-Referenzen. Über die Gutschrift entscheidet die Plattform nach Abnahme durch den Koordinator. Die Berechnung verwendet die lokalen Dienste. Das Kit enthält keine Cloud-Buchung.
+
+Für eine einzelne Installation oder einen Container sind Geräteprüfung und einmalige Abfrage getrennt nutzbar. Das zweite Beispiel verwendet eine außerhalb des Repositorys bereitgestellte, lesbar gemountete Secret-Datei. Die Dateivariante lädt keine Modellgewichte nach.
+
+```sh
+vastgrasp --check
+vastgrasp --own --profile flux_image_v1 --once --secret-file /run/secrets/device-token
+```
+
+Ohne `--profile` berücksichtigt der Client alle erkannten Profile einschließlich der bisherigen Kursentwürfe. Ohne `--once` läuft die Abfrage weiter. Für die Testplattform ergänze `--staging`. Das Ubuntu-Paket und den isolierten Container-Test beschreibt die [Paketbauanleitung](packaging/README.md).
 
 ## Workflows aus dem Quellcode ausführen
 

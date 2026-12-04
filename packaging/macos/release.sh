@@ -13,10 +13,10 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/payload/Client"
-install -m644 "$root/packaging/device.py" "$root/setup.py" "$root/draft_device.py" "$tmp/payload/Client/"
+python3 "$root/packaging/payload.py" "$tmp/payload/Client"
 install -m755 "$root/packaging/macos/VastGrasp.command" "$tmp/payload/VastGrasp Lokale KI.command"
 pkg="$tmp/VastGrasp.pkg"
-/usr/bin/pkgbuild --root "$tmp/payload" --install-location "/Applications/VastGrasp" --ownership recommended --identifier com.vastgrasp.localai --version 1.0.0 --sign "$INSTALLER_IDENTITY" --timestamp "$pkg"
+/usr/bin/pkgbuild --root "$tmp/payload" --install-location "/Applications/VastGrasp" --ownership recommended --identifier com.vastgrasp.localai --version 1.1.0 --sign "$INSTALLER_IDENTITY" --timestamp "$pkg"
 /usr/sbin/pkgutil --check-signature "$pkg" > "$tmp/signature"
 grep -F "1. $INSTALLER_IDENTITY" "$tmp/signature" >/dev/null
 /usr/bin/xcrun notarytool submit "$pkg" --keychain-profile "$NOTARY_PROFILE" --wait --output-format json > "$tmp/notary.json"

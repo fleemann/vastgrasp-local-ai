@@ -4,14 +4,18 @@ import argparse
 import hashlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 RUNTIME_SHA256 = "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159"
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packaging"))
+from payload import FILES, stage
+
 UPGRADE = uuid.UUID("42ca1156-4ce5-4c0b-a61e-88b3b243b1f1")
 
 
@@ -29,8 +33,7 @@ def build(runtime, output):
                 if Path(name).name != name or ":" in name or "\\" in name:
                     raise ValueError("Unexpected Python runtime layout")
             archive.extractall(work / "runtime")
-        for name in ["setup.py", "draft_device.py", "packaging/device.py"]:
-            shutil.copyfile(ROOT / name, work / Path(name).name)
+        stage(work)
         tag = ET.SubElement
         wix = ET.Element("Wix", xmlns="http://schemas.microsoft.com/wix/2006/wi")
         product = tag(wix, "Product", Id=guid("Product/"+VERSION), UpgradeCode=str(UPGRADE),
@@ -44,7 +47,7 @@ def build(runtime, output):
         libs = tag(app, "Directory", Id="Runtime", Name="runtime")
         tag(base, "Directory", Id="ProgramMenuFolder")
         feature = tag(product, "Feature", Id="Client", Title="VastGrasp Lokale KI", Level="1")
-        for path in [*sorted((work/"runtime").iterdir()), *(work/n for n in ("draft_device.py","setup.py","device.py"))]:
+        for path in [*sorted((work/"runtime").iterdir()), *(work/Path(n).name for n in FILES)]:
             relative = path.relative_to(work).as_posix()
             fid = "F"+hashlib.sha256(relative.encode()).hexdigest()[:23]
             component = tag(libs if path.parent.name=="runtime" else app,"Component",Id="C"+fid,Guid=guid(relative),Win64="yes")

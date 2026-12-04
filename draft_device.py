@@ -6,16 +6,18 @@ import re
 import sys
 import time
 import warnings
+import os
+import stat
 from http.client import IncompleteRead
-from urllib import error, request
+from urllib import error
 
-MODEL = "qwen2.5:7b"
+import compute_device
+from compute_profiles import MODEL, OUTPUTS, TEXT, ready_profiles
+from device_http import PILOT, STAGING, check_origin, exchange
+
 PROFILE = "ollama_draft_v1"
 OWN_PROFILE = "ollama_own_draft_v1"
-ORIGINS = {
-    "pilot": "https://pilot-api-production-64ac24a3.up.railway.app",
-    "staging": "https://library-api-production-7a2e5fae.up.railway.app",
-}
+ORIGINS = {"pilot": PILOT, "staging": STAGING}
 SITES = {"pilot": "https://vastgrasp.com", "staging": "https://vastgrasp-web-production.up.railway.app"}
 FIELDS = ("title", "objective", "example", "question", "answer")
 CHAPTER = {
@@ -30,24 +32,6 @@ FORMAT = {
     "required": ["chapters"],
     "additionalProperties": False,
 }
-
-
-class NoRedirect(request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-def exchange(url, body=None, token=None, timeout=25):
-    headers = {"Content-Type": "application/json"}
-    if token:
-        headers["Authorization"] = "Bearer " + token
-    req = request.Request(url, data=None if body is None else json.dumps(body).encode(), headers=headers)
-    opener = request.build_opener(request.ProxyHandler({}), NoRedirect())
-    with opener.open(req, timeout=timeout) as reply:
-        data = reply.read(262145)
-        if len(data) > 262144:
-            raise ValueError("Antwort ist zu groß.")
-        return json.loads(data)
 
 
 def ensure_model():
@@ -78,8 +62,7 @@ def generate(topic):
 
 
 def one(origin, token, profile=PROFILE):
-    if origin not in ORIGINS.values():
-        raise ValueError("Unbekannte Plattform.")
+    check_origin(origin)
     base = origin + "/v1/device/"
     job = exchange(base + "jobs/next?profiles=" + profile, token=token)["job"]
     if job is None:
@@ -118,33 +101,58 @@ def one(origin, token, profile=PROFILE):
     return True
 
 
-def earn(environment, once=False, own=False):
-    print(
-        "Öffne " + SITES[environment] + ", melde dich an und wähle „Meine Geräte“. "
-        "Kopple diesen Rechner und gib hier den einmaligen Geräteschlüssel ein."
-    )
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", getpass.GetPassWarning)
-        token = getpass.getpass("Geräteschlüssel (unsichtbar): ").strip()
+def device_token(environment, token_file):
+    if token_file:
+        # Never echo the file, read unbounded data, or wait on a pipe.
+        fd = os.open(token_file, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(fd, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise ValueError("Reguläre Schlüsseldatei erforderlich.")
+            data = stream.read(257)
+        if len(data) > 256:
+            raise ValueError("Ungültige Schlüsseldatei.")
+        token = data.strip().decode("ascii")
+    else:
+        print("Kopple diesen Rechner unter „Meine Geräte“ auf " + SITES[environment] + ".")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            token = getpass.getpass("Geräteschlüssel (unsichtbar): ").strip()
     if not re.fullmatch(r"dev_[A-Za-z0-9_-]{32,120}", token):
         raise ValueError("Ungültiger Geräteschlüssel.")
-    origin = ORIGINS[environment]
-    ensure_model()
-    scope = "deines Kontos" if own else "deines Kontos und freigegebene Fremdaufträge"
-    print(f"Verbunden. Der Rechner nimmt Entwurfsaufträge {scope} an. Beenden mit Strg+C.", flush=True)
+    return token
+
+
+def earn(environment, once=False, own=False, *, token_file=None, local_api=None, profiles=None, prepare=False):
+    token = device_token(environment, token_file)
+    origin = local_api or ORIGINS[environment]
+    check_origin(origin)
+    selected = set(profiles or (*OUTPUTS, PROFILE))
+    if prepare and not token_file and selected.intersection((TEXT, PROFILE)):
+        ensure_model()
+    scope = "nur eigene" if own else "eigene und freigegebene"
+    print(f"Der Rechner übernimmt {scope} Aufträge. Beenden mit Strg+C.", flush=True)
     while True:
+        ready = ready_profiles()
+        drafts = TEXT in ready and PROFILE in selected
+        compute = [p for p in ready if p in selected]
+        if not drafts and not compute and once:
+            raise ValueError("Kein gewähltes Profil ist installiert und erreichbar.")
+        processed = False
         try:
-            processed = one(origin, token, OWN_PROFILE)
-            if not own and not processed:
+            if drafts:
+                processed = one(origin, token, OWN_PROFILE)
+            if compute and not processed:
+                processed = compute_device.one(origin, token, compute, own, allow_missing=drafts)
+            if drafts and not own and not processed:
                 processed = one(origin, token, PROFILE)
         except error.HTTPError as exc:
-            if once or exc.code in (401, 403) or exc.code not in (409, 429, 500, 502, 503, 504):
+            if once or exc.code in (401, 403):
                 raise
-            processed = False
-        except (error.URLError, TimeoutError, ConnectionError, IncompleteRead):
+            print(f"Auftrag unterbrochen (HTTP {exc.code}).", file=sys.stderr, flush=True)
+        except (error.URLError, TimeoutError, ConnectionError, IncompleteRead, ValueError, RuntimeError):
             if once:
                 raise
-            processed = False
+            print("Rechenauftrag unterbrochen. Erneute Abfrage folgt.", file=sys.stderr, flush=True)
         if once:
             return
         if not processed:
