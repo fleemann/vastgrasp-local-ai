@@ -201,6 +201,7 @@ class Protection(unittest.TestCase):
         controls.wait = wait
         with patch.object(supervisor.time,"monotonic",side_effect=lambda:clock[0]), \
              patch.object(supervisor,"inventory", return_value=([supervisor.TEXT],["Ollama"],{},[])), \
+             patch.object(supervisor,"discover_models",return_value=None), \
              patch.object(supervisor,"exchange",return_value={"job":None}), \
              patch.object(supervisor,"Nvidia",Sensor), patch.object(supervisor,"Worker",FakeWorker), \
              patch.object(supervisor,"service_pid",return_value=None), patch.object(supervisor,"host_memory_cpu",return_value=HOST):
@@ -235,7 +236,8 @@ class Protection(unittest.TestCase):
         store.rest_left.return_value = 0
         with patch.object(supervisor.time,"monotonic",side_effect=lambda:clock[0]), \
              patch.object(supervisor,"inventory",return_value=([supervisor.TEXT],["Ollama"],{},[])), \
-             patch.object(supervisor,"exchange",return_value={"job":None}), \
+             patch.object(supervisor,"discover_models",return_value={}), \
+             patch.object(supervisor,"exchange",side_effect=AssertionError("legacy poll")), \
              patch.object(supervisor.Nvidia,"__init__",return_value=None), \
              patch.object(supervisor.Nvidia,"sample",return_value=[CARD]), patch.object(supervisor,"Worker",Backlog), \
              patch.object(supervisor,"service_pid",return_value=None), patch.object(supervisor,"host_memory_cpu",return_value=HOST):

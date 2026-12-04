@@ -89,6 +89,9 @@ class InstalledClient(unittest.TestCase):
             args = json.loads(body) if body else None
             endpoint = path.split("/")[-1]
             seen.append(endpoint)
+            if path == "/v1/device/text-models":
+                self.assertEqual((method, args), ("GET", None))
+                return 404, {}  # Exercise the installed client against a pre-discovery platform.
             if "/compute/" in path:
                 self.assertEqual(method, "POST")
                 if endpoint in ("claim", "next"):

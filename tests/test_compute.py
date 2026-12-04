@@ -9,8 +9,8 @@ import time
 import unittest
 import zlib
 from pathlib import Path
-from unittest.mock import patch
-from urllib import parse
+from unittest.mock import Mock, patch
+from urllib import error, parse
 
 if sys.flags.isolated:
     sys.path.insert(0, "/usr/lib/vastgrasp")
@@ -33,6 +33,78 @@ def digest(payload):
 
 
 class Profiles(unittest.TestCase):
+    def test_device_discovery_cannot_grant_a_tier_or_download_a_model(self):
+        import draft_device
+        flash, private, other = "a"*64, "b"*64, "c"*64
+        tags = [{"name": name, "digest": digest} for name, digest in
+                (("z", flash), ("a", flash), ("private", private), ("unqualified", other), ("cloud/x", flash))]
+        policy = {"flash": [flash], "pro": ["d"*64], "owner_tutor": [private]}
+        info = {"capabilities": ["completion"], "model_info": {"general.architecture": "qa", "qa.context_length": 8192}}
+        endpoint = PILOT + "/v1/device/text-models"
+        def probe(url, body=None, **kwargs):
+            if url == endpoint:
+                self.assertEqual((body, kwargs["token"]), (None, "device"))
+                return {"models": policy}
+            self.assertNotIn("token", kwargs)
+            return {"/tags": {"models": tags}, "/version": {"version": "0.12.6"}, "/show": info}[url.removeprefix(p.OLLAMA)]
+        with patch.dict(os.environ, clear=True), patch.object(p, "exchange", side_effect=probe):
+            selected = p.discover_models(PILOT, "device")
+            self.assertEqual(selected, {"flash": ("a", flash), "owner_tutor": ("private", private)})
+            self.assertEqual(set(p.text_capabilities(selected=selected)), {"flash"})
+            self.assertEqual(p.text_capabilities(selected=p.tutor_selection(selected))["pro"]["digest"], private)
+            with patch.dict(os.environ, VG_OLLAMA_FLASH_MODEL="z", VG_OLLAMA_PRO_MODEL="unqualified"):
+                self.assertEqual(p.discover_models(PILOT, "device"), {**selected, "flash": ("z", flash)})
+            with patch.dict(os.environ, VG_OLLAMA_FLASH_MODEL="unqualified"):
+                self.assertNotIn("flash", p.discover_models(PILOT, "device"))
+            tags[1]["digest"] = other  # The alias changed after discovery.
+            self.assertEqual(p.text_capabilities(selected=selected), {})
+            with patch.object(device, "exchange", side_effect=AssertionError("compute poll")):
+                self.assertFalse(device.one(PILOT, "device", [p.TEXT2], False, selected=selected))
+            policy.clear()
+            with patch.dict(os.environ, VG_OLLAMA_PRO_MODEL="private"):
+                self.assertEqual(p.discover_models(PILOT, "device"), {})
+                with patch.object(draft_device, "exchange", side_effect=AssertionError("private poll")):
+                    self.assertFalse(draft_device.owner_tutor(PILOT, "device", selected={}))
+        missing = error.HTTPError(endpoint, 404, "", {}, None)
+        with patch.dict(os.environ, clear=True), patch.object(p, "exchange", side_effect=missing) as network:
+            self.assertIsNone(p.discover_models(PILOT, "device"))
+            self.assertEqual(p.text_capabilities(), {})
+            network.assert_called_once()
+            with patch.dict(os.environ, VG_OLLAMA_PRO_MODEL="legacy-alias"):
+                self.assertEqual(p.tier_models(), {"pro": "legacy-alias"})
+
+    def test_supervisor_uses_private_binding_only_for_owner_tutor(self):
+        import device_supervisor as supervisor
+        import draft_device
+        digest = "b"*64
+        models = {"pro": ("general", "a"*64), "owner_tutor": ("private", digest)}
+        job = dict(answer_id="ans_private", attempt=1, model_digest=digest, timeout=60,
+                   language="de", question="Welche Farbe?", passages=["Der Ball ist rot."])
+        def api(url, body, token):
+            if url.endswith("/tutor/next"):
+                self.assertEqual(body, {"model_digest": digest})
+                return {"job": job}
+            self.assertTrue(url.endswith("/tutor/ans_private/submit"))
+            self.assertEqual(body, {"attempt": 1, "outcome": "ready", "answer": "Rot.", "passage": 0})
+            return {"accepted": True}
+        def ollama(url, body=None, **kwargs):
+            if url.endswith("/tags"):
+                return {"models": [{"name": n, "digest": d} for n,d in models.values()]}
+            if url.endswith("/version"):
+                return {"version": "0.12.6"}
+            self.assertEqual((url, body), (p.OLLAMA+"/show", {"model": "private"}))
+            return {"capabilities": ["completion"], "model_info": {"general.architecture":"qa", "qa.context_length":8192}}
+        stream = io.BytesIO(b'{"message":{"content":"{\\"answer\\":\\"Rot.\\",\\"passage\\":0}"},"done":true,"done_reason":"stop"}')
+        send = Mock()
+        with (patch.dict(os.environ, clear=True), patch.object(p, "exchange", side_effect=ollama),
+              patch.object(draft_device, "exchange", side_effect=api), patch.object(p, "local_chat", return_value=stream) as chat,
+              patch.object(supervisor.ctypes, "CDLL", return_value=Mock(prctl=Mock(return_value=0))),
+              patch.object(os, "nice"), patch.object(supervisor.resource, "setrlimit"),
+              patch.object(device, "one", side_effect=AssertionError("community queue"))):
+            supervisor.do_work(send, os.getppid(), PILOT, "fixture-token", [p.TEXT2], models)
+        self.assertEqual(json.loads(chat.call_args.args[0].data)["model"], "private")
+        self.assertEqual(send.send.call_args.args, (("finished", True),))
+
     def test_native_graphs(self):
         # Hashes of the original Studio graphs for these inputs, including all sampler edges.
         flux = flux_graph("prompt", 777, 1920, 1088, ["a.png", "b.png", "c.png"], "story")

@@ -31,9 +31,7 @@ def main():
     ollama = available("ollama")
     if not ollama and not available("comfyui"):
         sys.exit("Starte Ollama oder ComfyUI auf diesem Rechner und öffne VastGrasp erneut.")
-    if ollama:
-        print("Beim ersten Start kann das Textmodell mehrere GB Speicher benötigen.")
-    run_worker(args, prepare=ollama)
+    run_worker(args)
 
 
 if __name__ == "__main__":

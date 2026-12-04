@@ -47,7 +47,7 @@ vastgrasp --check
 vastgrasp --own --profile flux_image_v1 --once --secret-file /run/secrets/device-token
 ```
 
-Für `ollama_text_v2` wählt der Gerätebetreiber mit `VG_OLLAMA_FLASH_MODEL` oder `VG_OLLAMA_PRO_MODEL` ein bereits installiertes lokales Modell. `VG_OLLAMA_MAX_CONTEXT` begrenzt dessen angebotenen Kontext zusätzlich. Der Worker meldet den lokalen Manifest-Digest, die Kontextgröße und die unterstützten Denkstufen. Die Plattform prüft ihre eigene Freigabeliste für den gebuchten Tier bei Zuteilung und Abnahme. Ohne Freigabe kann das Gerät diesen Auftrag nicht übernehmen. Ein einzelner erfolgreicher Testauftrag ist keine Qualitätsfreigabe.
+Nach dem Koppeln fragt das Gerät die freigegebenen Manifest-Digests unter `GET /v1/device/text-models` ab. Es ordnet Flash und Pro automatisch bereits installierten lokalen Ollama-Modellen zu. Für eine bestätigte private Tutorfrage des eigenen Kontos gilt eine eigene Modellfreigabe. Optional legen `VG_OLLAMA_FLASH_MODEL`, `VG_OLLAMA_PRO_MODEL` und `VG_OLLAMA_TUTOR_MODEL` den lokalen Modellnamen für die jeweilige Aufgabe fest. `VG_OLLAMA_MAX_CONTEXT` begrenzt den angebotenen Kontext. Die Plattform prüft den Digest bei der Zuteilung und Abnahme. Die automatische Erkennung lädt keine Modelle herunter.
 
 Ohne `--profile` berücksichtigt der Client alle erkannten Profile einschließlich der bisherigen Kursentwürfe. Ohne `--once` läuft die Abfrage weiter. Für die Testplattform ergänze `--staging`. Das Ubuntu-Paket und den isolierten Container-Test beschreibt die [Paketbauanleitung](packaging/README.md).
 
@@ -124,7 +124,7 @@ Lass die Modelle an die lokale Loopback-Adresse gebunden. Beide Beispiele laufen
 
 ## Kursentwürfe für andere Konten erstellen
 
-Für **vastgrasp.com** öffne ein Terminal im entpackten Verzeichnis und starte unter Linux oder macOS `sh start.sh --earn`, unter Windows `start.cmd --earn`. Für die getrennte Testumgebung ergänze `--staging`. Dieser Modus benötigt Python 3. Ein vorhandenes Ollama wird weiterverwendet. Beim ersten Einsatz lädt der Client bei Bedarf das Modell `qwen2.5:7b` (mehrere GB). Für GPU-Container bei der ersten Einrichtung zusätzlich `--nvidia` angeben.
+Für **vastgrasp.com** öffne ein Terminal im entpackten Verzeichnis und starte unter Linux oder macOS `sh start.sh --earn`, unter Windows `start.cmd --earn`. Für die getrennte Testumgebung ergänze `--staging`. Dieser Modus benötigt Python 3. Ein vorhandenes Ollama wird weiterverwendet. Für die bisherigen Kursentwürfe benötigt es das installierte Modell `qwen2.5:7b`. Für GPU-Container bei der ersten Einrichtung zusätzlich `--nvidia` angeben.
 
 Dein Konto braucht die Freigabe „Eigene Geräte“ im Adminbereich. Melde dich im angezeigten Webchat an, öffne **Meine Geräte**, kopple deinen Rechner und gib den einmaligen Schlüssel im Terminal ein. Er bleibt für diesen Start im Arbeitsspeicher. Der Client holt freigegebene Kursthemen ab, solange er läuft. Mit Strg+C beendest du die Bereitstellung. In **Meine Geräte** kannst du einen Schlüssel widerrufen. Für einen späteren Start verwende deinen im Passwortmanager verwahrten Schlüssel oder kopple den Rechner neu.
 

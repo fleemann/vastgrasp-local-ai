@@ -84,14 +84,14 @@ class Lease:
         self.thread.join()
 
 
-def one(origin, token, profiles, own_only, *, allow_missing=False, notify=None):
+def one(origin, token, profiles, own_only, *, allow_missing=False, notify=None, selected=None):
     check_origin(origin)
     if not profiles or any(p not in OUTPUTS for p in profiles):
         return False
     base = origin + "/v1/device/compute/"
     offer = {"profiles": profiles, "own_only": own_only}
     if TEXT2 in profiles:
-        caps = text_capabilities()
+        caps = text_capabilities(selected=selected)
         if caps:
             offer["text_caps"] = caps
         else:
@@ -147,7 +147,7 @@ def one(origin, token, profiles, own_only, *, allow_missing=False, notify=None):
             notify(profile, None, job["credits"] > 0)
         if profile in (TEXT, TEXT2):
             try:
-                result = generate_text(spec, lease.check, guarded=notify is not None)
+                result = generate_text(spec, lease.check, guarded=notify is not None, selected=selected)
             except (OSError, ValueError, HTTPException, RuntimeError) as exc:
                 if profile == TEXT2:
                     if isinstance(exc, TextRejected):

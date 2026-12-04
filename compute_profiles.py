@@ -11,10 +11,10 @@ import time
 import uuid
 import zlib
 from http.client import HTTPException
-from urllib import parse, request
+from urllib import error, parse, request
 
 from compute_graphs import flux_graph, video_graph
-from device_http import direct_open, exchange, transfer
+from device_http import check_origin, direct_open, exchange, transfer
 
 FLUX = "flux_image_v1"
 LTX = "ltx_video_v1"
@@ -168,14 +168,69 @@ def select_local_vae(graph, info):
         graph["vae"]["inputs"]["vae_name"] = "ltx-2.5-video-vae-conv-bf16.safetensors"
 
 
-def tier_models():
+def discover_models(origin, token):
+    """Resolve operator digests to local aliases. None denotes a pre-discovery server."""
+    check_origin(origin)
+    try:
+        approved = exchange(origin + "/v1/device/text-models", token=token, timeout=4).get("models")
+    except error.HTTPError as exc:
+        if exc.code != 404:
+            raise
+        exc.close()
+        return None
+    if not isinstance(approved, dict):
+        raise ValueError("Ungültige Modellfreigaben.")
+    if not approved:
+        return {}
+    try:
+        tags = exchange(OLLAMA + "/tags", timeout=3).get("models")
+    except (OSError, HTTPException, ValueError, KeyError):
+        return {}  # Image and video jobs can still run without Ollama.
+    if not isinstance(tags, list):
+        return {}
+    installed = {}
+    for tag in tags:
+        if not isinstance(tag, dict):
+            continue
+        name, digest = tag.get("name"), tag.get("digest")
+        if (isinstance(name, str) and name and not name.endswith(("-cloud", ":cloud")) and not name.startswith("cloud/")
+                and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest)):
+            installed[name] = digest
+    selected = {}
+    for role, env in (("flash", "FLASH"), ("pro", "PRO"), ("owner_tutor", "TUTOR")):
+        digests = approved.get(role, [])
+        if not isinstance(digests, list) or any(not isinstance(d, str) for d in digests):
+            raise ValueError("Ungültige Modellfreigaben.")
+        override = os.getenv("VG_OLLAMA_" + env + "_MODEL")
+        if role == "owner_tutor" and not override:
+            pro = os.getenv("VG_OLLAMA_PRO_MODEL")
+            if pro and installed.get(pro) in digests:
+                override = pro
+        names = [override] if override else sorted(installed)
+        for digest in digests:
+            name = next((n for n in names if installed.get(n) == digest), None)
+            if name:
+                selected[role] = (name, digest)
+                break
+    return selected
+
+
+def tutor_selection(selected):
+    if selected is None:
+        return None
+    return {"pro": selected["owner_tutor"]} if "owner_tutor" in selected else {}
+
+
+def tier_models(selected=None):
+    if selected is not None:
+        return {role: binding[0] for role, binding in selected.items()}
     return {tier: name for tier in ("flash", "pro") if (name := os.getenv("VG_OLLAMA_" + tier.upper() + "_MODEL"))}
 
 
-def text_capabilities(models=None):
+def text_capabilities(models=None, *, selected=None):
     """Only advertise local, installed models. Never forward model names or service URLs."""
-    selected = tier_models()
-    if not selected:
+    names = {tier: name for tier, name in tier_models(selected).items() if tier in ("flash", "pro")}
+    if not names:
         return {}
     try:
         version = exchange(OLLAMA + "/version", timeout=3)["version"]
@@ -188,9 +243,10 @@ def text_capabilities(models=None):
         return {}
     installed = {m["name"]: m.get("digest") for m in models if isinstance(m, dict) and isinstance(m.get("name"), str)}
     caps = {}
-    for tier, name in selected.items():
+    for tier, name in names.items():
         if (
-            not isinstance(installed.get(name), str)
+            (selected is not None and installed.get(name) != selected[tier][1])
+            or not isinstance(installed.get(name), str)
             or not re.fullmatch(r"[a-f0-9]{64}", installed[name])
             or name.endswith(("-cloud", ":cloud"))
             or name.startswith("cloud/")
@@ -222,7 +278,7 @@ def text_capabilities(models=None):
     return caps
 
 
-def probe_services():
+def probe_services(selected=None):
     ready = []
     services = []
     try:
@@ -231,7 +287,8 @@ def probe_services():
         names = {m.get("name") for m in models if isinstance(m, dict)}
         if MODEL in names:
             ready.append(TEXT)
-        if text_capabilities(models):
+        if (text_capabilities(models, selected=selected)
+                or selected and "owner_tutor" in selected and text_capabilities(models, selected=tutor_selection(selected))):
             ready.append(TEXT2)
     except (OSError, HTTPException, ValueError, KeyError, TypeError):
         pass
@@ -251,8 +308,8 @@ def probe_services():
     return ready, services
 
 
-def ready_profiles():
-    return probe_services()[0]
+def ready_profiles(selected=None):
+    return probe_services(selected)[0]
 
 
 def upload_ref(data, check):
@@ -391,13 +448,13 @@ def local_chat(req, check, end):
         conn.close()
 
 
-def generate_text(spec, check, *, guarded=False):
+def generate_text(spec, check, *, guarded=False, selected=None):
     body = {"model": MODEL, "stream": True, "messages": spec["messages"],
             "options": {"num_predict": spec["max_tokens"], "temperature": spec["temperature"], "num_ctx": 32768}}
     strict = spec.get("version") == 2
     if strict:
         tier = spec["tier"]
-        cap = text_capabilities().get(tier)
+        cap = text_capabilities(selected=selected).get(tier)
         if not cap or cap["digest"] != spec["model_digest"]:
             raise TextRejected("unavailable")
         if cap["num_ctx"] < spec["num_ctx"]:
@@ -405,7 +462,7 @@ def generate_text(spec, check, *, guarded=False):
         effort = spec["effort"]
         if effort and effort not in cap["efforts"]:
             raise TextRejected("unavailable")
-        body.update(model=tier_models()[tier], truncate=False, shift=False)
+        body.update(model=tier_models(selected)[tier], truncate=False, shift=False)
         body["options"]["num_ctx"] = spec["num_ctx"]
         if effort:
             body["think"] = effort if "medium" in cap["efforts"] else effort == "high"
@@ -452,6 +509,6 @@ def generate_text(spec, check, *, guarded=False):
             raise TextRejected("schema") from None
         if strict and not isinstance(value, dict):
             raise TextRejected("schema")
-    if strict and text_capabilities().get(spec["tier"], {}).get("digest") != spec["model_digest"]:
+    if strict and text_capabilities(selected=selected).get(spec["tier"], {}).get("digest") != spec["model_digest"]:
         raise TextRejected("unavailable")
     return bytes(result)

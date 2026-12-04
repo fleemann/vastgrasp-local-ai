@@ -46,9 +46,9 @@ def add_work_options(parser):
     parser.add_argument("--local-api", type=local_origin, metavar="LOOPBACK", help="Isolierte Test-API auf 127.0.0.1")
 
 
-def run_worker(args, prepare=False):
+def run_worker(args):
     earn("staging" if args.staging else "pilot", args.once, own=args.own, token_file=args.token_file,
-         local_api=args.local_api, profiles=args.profile, prepare=prepare)
+         local_api=args.local_api, profiles=args.profile)
 
 
 def report_profiles():
@@ -93,7 +93,7 @@ def main():
             raise RuntimeError(f"{name} ist nach dem Start nicht erreichbar.")
         print(f"{name} bereit: {SERVICES[name][0]}")
     if work:
-        run_worker(args, prepare="ollama" in services)
+        run_worker(args)
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ from http.client import IncompleteRead
 from urllib import error
 
 import compute_device
-from compute_profiles import MODEL, OUTPUTS, TEXT, TEXT2, ready_profiles
+from compute_profiles import MODEL, OUTPUTS, TEXT, TEXT2, discover_models, ready_profiles, tutor_selection
 from device_http import PILOT, STAGING, check_origin, exchange
 
 PROFILE = "ollama_draft_v1"
@@ -32,13 +32,6 @@ FORMAT = {
     "required": ["chapters"],
     "additionalProperties": False,
 }
-
-
-def ensure_model():
-    api = "http://127.0.0.1:11434/api/"
-    if MODEL not in {m["name"] for m in exchange(api + "tags")["models"]}:
-        print("Lade das lokale Textmodell " + MODEL + " (mehrere GB).", flush=True)
-        exchange(api + "pull", {"model": MODEL, "stream": False}, timeout=1800)
 
 
 def generate(topic, *, guarded=False):
@@ -63,11 +56,12 @@ def generate(topic, *, guarded=False):
     return json.loads(row["message"]["content"])
 
 
-def owner_tutor(origin, token, *, notify=None):
+def owner_tutor(origin, token, *, notify=None, selected=None):
     """A private tutor attempt can only be claimed from this device owner's separate queue."""
     from compute_profiles import TEXT2, generate_text, text_capabilities
     check_origin(origin)
-    cap = text_capabilities().get("pro")
+    private = tutor_selection(selected)
+    cap = text_capabilities(selected=private).get("pro")
     if not cap:
         return False
     base = origin + "/v1/device/tutor/"
@@ -105,8 +99,8 @@ def owner_tutor(origin, token, *, notify=None):
                     max_tokens=600, num_ctx=((context+1023)//1024)*1024, timeout=job["timeout"],
                     json_mode=schema, effort="low")
         if notify:
-            notify(TEXT2, "Private Tutorantwort", False)
-        result = json.loads(generate_text(spec, lambda: None, guarded=bool(notify)))
+            notify(TEXT2, None, False)
+        result = json.loads(generate_text(spec, lambda: None, guarded=bool(notify), selected=private))
         if type(result.get("passage")) is int and result["passage"] == -1:
             reply["outcome"] = "no_evidence"
         elif (type(result.get("passage")) is int and 0 <= result["passage"] < len(passages)
@@ -183,29 +177,28 @@ def device_token(environment, token_file):
     return token
 
 
-def earn(environment, once=False, own=False, *, token_file=None, local_api=None, profiles=None, prepare=False):
+def earn(environment, once=False, own=False, *, token_file=None, local_api=None, profiles=None):
     token = device_token(environment, token_file)
     origin = local_api or ORIGINS[environment]
     check_origin(origin)
     selected = set(profiles or (*OUTPUTS, PROFILE))
-    if prepare and not token_file and selected.intersection((TEXT, PROFILE)):
-        ensure_model()
     scope = "nur eigene" if own else "eigene und freigegebene"
     print(f"Der Rechner übernimmt {scope} Aufträge. Beenden mit Strg+C.", flush=True)
     while True:
-        ready = ready_profiles()
-        drafts = TEXT in ready and PROFILE in selected
-        compute = [p for p in ready if p in selected]
-        if not drafts and not compute and once:
-            raise ValueError("Kein gewähltes Profil ist installiert und erreichbar.")
         processed = False
         try:
+            models = discover_models(origin, token) if TEXT2 in selected else None
+            ready = ready_profiles(models)
+            drafts = TEXT in ready and PROFILE in selected
+            compute = [p for p in ready if p in selected]
+            if not drafts and not compute and once:
+                raise ValueError("Kein gewähltes Profil ist installiert und erreichbar.")
             if TEXT2 in compute:
-                processed = owner_tutor(origin, token)
+                processed = owner_tutor(origin, token, selected=models)
             if drafts and not processed:
                 processed = one(origin, token, OWN_PROFILE)
             if compute and not processed:
-                processed = compute_device.one(origin, token, compute, own, allow_missing=drafts)
+                processed = compute_device.one(origin, token, compute, own, allow_missing=drafts, selected=models)
             if drafts and not own and not processed:
                 processed = one(origin, token, PROFILE)
         except error.HTTPError as exc:

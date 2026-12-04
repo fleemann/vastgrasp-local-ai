@@ -1,5 +1,6 @@
 """Single-child automatic worker. The desktop owns the lease worker and cancels only its requests."""
 import ctypes
+from http.client import HTTPException
 import multiprocessing
 import os
 from pathlib import Path
@@ -11,13 +12,13 @@ from urllib.error import HTTPError
 
 import compute_device
 import draft_device
-from compute_profiles import COMFY, MODEL, OLLAMA, TEXT, TEXT2, tier_models, probe_services
+from compute_profiles import COMFY, MODEL, OLLAMA, TEXT, TEXT2, discover_models, tier_models, probe_services
 from device_http import exchange
 from device_link import SITES
 from device_resources import Nvidia, allowed, host_memory_cpu, Recovery
 
 
-def do_work(send, parent, origin, token, profiles):
+def do_work(send, parent, origin, token, profiles, models):
     try:
         # A vanished desktop closes inference sockets even after an unclean desktop exit.
         if ctypes.CDLL(None).prctl(1, 15, 0, 0, 0) != 0 or os.getppid() != parent:
@@ -28,11 +29,11 @@ def do_work(send, parent, origin, token, profiles):
         def notify(profile, prompt, paid):
             send.send(("active", profile, prompt, paid, time.monotonic()))
         drafts = TEXT in profiles
-        done = TEXT2 in profiles and draft_device.owner_tutor(origin, token, notify=notify)
+        done = TEXT2 in profiles and draft_device.owner_tutor(origin, token, notify=notify, selected=models)
         if drafts and not done:
             done = draft_device.one(origin, token, draft_device.OWN_PROFILE, notify=notify)
         if not done:
-            done = compute_device.one(origin, token, profiles, False, allow_missing=drafts, notify=notify)
+            done = compute_device.one(origin, token, profiles, False, allow_missing=drafts, notify=notify, selected=models)
         if drafts and not done:
             done = draft_device.one(origin, token, notify=notify)
         send.send(("finished", bool(done)))
@@ -102,7 +103,7 @@ def ollama_cards(cards, cached_text):
     return hits or cards
 
 
-def service_pid(cards, profile, prompt):
+def service_pid(cards, profile, prompt, selected=None):
     if not profile:
         return None
     pids = set().union(*(g.compute - g.graphics for g in cards))
@@ -117,7 +118,7 @@ def service_pid(cards, profile, prompt):
         return None
     if profile in (TEXT, TEXT2):
         models = exchange(OLLAMA+"/ps", timeout=1)["models"]
-        accepted = {MODEL} if profile == TEXT else set(tier_models().values())
+        accepted = {MODEL} if profile == TEXT else set(tier_models(selected).values())
         if len(models) == 1 and models[0].get("name") in accepted and models[0].get("size_vram", 0) > 0:
             return next(iter(pids))
     elif prompt:
@@ -130,10 +131,10 @@ def service_pid(cards, profile, prompt):
 
 
 class Worker:
-    def __init__(self, origin, token, profiles):
+    def __init__(self, origin, token, profiles, models=None):
         ctx = multiprocessing.get_context("spawn")
         self.events, sender = ctx.Pipe(duplex=False)
-        self.proc = ctx.Process(target=do_work, args=(sender, os.getpid(), origin, token, profiles), daemon=True)
+        self.proc = ctx.Process(target=do_work, args=(sender, os.getpid(), origin, token, profiles, models), daemon=True)
         self.profile = self.prompt = None
         self.paid_start = None
         self.paid_seconds = 0
@@ -189,9 +190,9 @@ class Worker:
                     pass
 
 
-def inventory():
+def inventory(selected=None):
     import uuid
-    profiles, services = probe_services()
+    profiles, services = probe_services(selected)
     devices = []
     if any(p not in (TEXT, TEXT2) for p in profiles):
         try:
@@ -215,7 +216,7 @@ def inventory():
                 if TEXT in profiles and resident == MODEL:
                     cached_text[TEXT] = size
                 # The tier is selected on claim. Count a warm model only if either eligible tier can reuse it.
-                if TEXT2 in profiles and set(tier_models().values()) == {resident}:
+                if TEXT2 in profiles and set(tier_models(selected).values()) == {resident}:
                     cached_text[TEXT2] = size
         except (OSError, ValueError, TypeError, KeyError):
             pass
@@ -253,6 +254,7 @@ def automatic(environment, token, controls, show, *, store=None):
     sensor = worker = None
     recovery = Recovery()
     profiles, services = [], []
+    models = {}
     cached_text = {}
     devices = []
     counters = {}
@@ -287,18 +289,19 @@ def automatic(environment, token, controls, show, *, store=None):
                         link = "Gekoppelt · Auftrag unterbrochen, erneute Prüfung"
             if not worker and now >= health_at:
                 try:
-                    # The existing preview route maps this name to zero capabilities.
-                    exchange(origin+"/v1/device/jobs/next?profiles=none", token=token, timeout=4)
+                    models = discover_models(origin, token)
+                    if models is None:  # Pre-discovery servers expose the existing empty health probe.
+                        exchange(origin+"/v1/device/jobs/next?profiles=none", token=token, timeout=4)
                     link = "Verbunden"
                 except HTTPError as exc:
                     if exc.code == 401:
                         return "revoked"
                     link = "Gekoppelt · Plattformzugriff vorübergehend gesperrt"
-                except (OSError, ValueError):
+                except (OSError, HTTPException, ValueError):
                     link = "Gekoppelt · Plattform nicht erreichbar"
-                health_at = now + (60 if link == "Verbunden" else 15)
+                health_at = now + (60 if models is None and link == "Verbunden" else 12)
             if not worker and now >= next_probe:
-                profiles, services, cached_text, devices = inventory()
+                profiles, services, cached_text, devices = inventory(models)
                 last_services.update(services)
                 next_probe = time.monotonic()+12
             reason = ""
@@ -336,7 +339,7 @@ def automatic(environment, token, controls, show, *, store=None):
                                 if profile in (TEXT, TEXT2)
                                 else comfy_cards(cards, devices)
                             )
-                            pid = service_pid(targets, phase, prompt) if active and phase else None
+                            pid = service_pid(targets, phase, prompt, models) if active and phase else None
                             acceptable, why = allowed(host, targets, active, pid, reusable)
                             if profile in acceptable:
                                 permits.append(profile)
@@ -363,7 +366,7 @@ def automatic(environment, token, controls, show, *, store=None):
             elif recovery.ready(True, now):
                 show(link, "Bereit · " + ", ".join(permits))
                 if now >= next_poll:
-                    worker = Worker(origin, token, permits)
+                    worker = Worker(origin, token, permits, models)
             else:
                 show(link, "Ressourcenprüfung · wartet auf 10 ruhige Sekunden")
             controls.wait(1)
