@@ -23,6 +23,8 @@ Für Windows ist ein MSI für x64 vorbereitet. Für macOS ist der Paketbau vorbe
 
 Der Paketstand aus diesem Checkout enthält die drei Profile unten. Der Client prüft die lokalen Dienste vor jeder Abfrage. `vastgrasp --check` im Ubuntu-Paket und `python3 setup.py --check` im Quellpaket geben die verfügbaren Compute- und Entwurfsprofile als JSON aus. Die Prüfung braucht keinen Geräteschlüssel.
 
+Wenn du deine NVIDIA-GPU für Textaufträge einsetzen möchtest, führe auf dem gekoppelten Rechner einmal `ollama run qwen2.5:7b "Antworte nur mit OK."` und danach `ollama ps` aus. Die Spalte **PROCESSOR** zeigt den tatsächlich verwendeten GPU-Anteil. Bei `100% CPU` prüfe die unterstützte Treiberversion und bei Docker die GPU-Freigabe des Ollama-Containers. [Ollama-Hardwareunterstützung](https://docs.ollama.com/gpu) · [Ollama in Docker](https://docs.ollama.com/docker)
+
 | Profil | Lokaler Dienst | Bereitzustellende Modelle |
 |---|---|---|
 | `ollama_text_v1` und Kursentwürfe | Ollama auf Port 11434 | `ollama pull qwen2.5:7b` |
