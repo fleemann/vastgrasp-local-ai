@@ -134,16 +134,19 @@ def select_local_vae(graph, info):
         graph["vae"]["inputs"]["vae_name"] = "ltx-2.5-video-vae-conv-bf16.safetensors"
 
 
-def ready_profiles():
+def probe_services():
     ready = []
+    services = []
     try:
         models = exchange(OLLAMA + "/tags", timeout=3)["models"]
+        services.append("Ollama")
         if any(isinstance(m, dict) and m.get("name") == MODEL for m in models):
             ready.append(TEXT)
     except (OSError, HTTPException, ValueError, KeyError, TypeError):
         pass
     try:
         info = exchange(COMFY + "/object_info", timeout=5, limit=24*MIB)
+        services.append("ComfyUI")
         for profile, graph in (
             (FLUX, flux_graph("", 0, 128, 128, ["ref.png"], "probe")),
             (LTX, video_graph("", "", 0, 128, 128, 9, 24, ["ref.png"], "probe")),
@@ -154,7 +157,11 @@ def ready_profiles():
                 ready.append(profile)
     except (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError):
         pass
-    return ready
+    return ready, services
+
+
+def ready_profiles():
+    return probe_services()[0]
 
 
 def upload_ref(data, check):
@@ -169,7 +176,7 @@ def upload_ref(data, check):
     return name
 
 
-def generate_media(profile, spec, refs, check):
+def generate_media(profile, spec, refs, check, *, notify=None):
     prefix = "vg-" + uuid.uuid4().hex
     graph = (flux_graph if profile == FLUX else video_graph)(**spec, refs=refs, prefix=prefix)
     if profile == LTX:
@@ -177,6 +184,8 @@ def generate_media(profile, spec, refs, check):
     node, ext = ("13", "png") if profile == FLUX else ("save", "mp4")
     # The pinned ComfyUI accepts a client-generated ID, including for targeted cancellation.
     pid = str(uuid.uuid4())
+    if notify is not None:
+        notify(profile, pid)
     try:
         row = exchange(COMFY + "/prompt", {"prompt": graph, "prompt_id": pid}, check=check)
         if row.get("prompt_id") != pid:
@@ -239,9 +248,11 @@ def chat_events(response, check):
             return
 
 
-def generate_text(spec, check):
+def generate_text(spec, check, *, guarded=False):
     body = {"model": MODEL, "stream": True, "messages": spec["messages"],
             "options": {"num_predict": spec["max_tokens"], "temperature": spec["temperature"], "num_ctx": 32768}}
+    if guarded:
+        body["options"].update(num_thread=2, num_batch=128, num_gpu=-1)
     if spec["json_mode"]:
         body["format"] = "json"
     req = request.Request(OLLAMA + "/chat", data=json.dumps(body, allow_nan=False).encode(),

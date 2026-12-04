@@ -49,10 +49,9 @@ class InstalledClient(unittest.TestCase):
     def test_install_and_work(self):
         desktop = Path("/usr/share/applications/com.vastgrasp.LocalAI.desktop").read_text()
         self.assertIn("Exec=vastgrasp\n", desktop)
-        self.assertIn("Terminal=true\n", desktop)
+        self.assertIn("Terminal=false\n", desktop)
         self.assertEqual(json.loads(subprocess.check_output(["vastgrasp", "--check"])),
                          {"profiles": [], "draft_profiles": []})
-        self.assertIn("Generierungsaufträge", subprocess.check_output(["vastgrasp"], input="0\n", text=True))
         token = "dev_" + secrets.token_urlsafe(36)
         spec = {"messages": [{"role": "user", "content": "Nenne eine Farbe."}],
                 "max_tokens": 16, "temperature": 0, "json_mode": True}

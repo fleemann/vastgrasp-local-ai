@@ -69,7 +69,7 @@ class Lease:
         self.thread.join()
 
 
-def one(origin, token, profiles, own_only, *, allow_missing=False):
+def one(origin, token, profiles, own_only, *, allow_missing=False, notify=None):
     check_origin(origin)
     if not profiles or any(p not in OUTPUTS for p in profiles):
         return False
@@ -106,7 +106,15 @@ def one(origin, token, profiles, own_only, *, allow_missing=False):
             if len(data) != item["size"] or hashlib.sha256(data).hexdigest() != item["sha256"]:
                 raise ValueError("Beschädigte PNG-Referenz.")
             names.append(upload_ref(still_png(data), lease.check))
-        result = generate_text(spec, lease.check) if profile == TEXT else generate_media(profile, spec, names, lease.check)
+        if notify is not None:
+            notify(profile, None, job["credits"] > 0)
+        if profile == TEXT:
+            result = generate_text(spec, lease.check, guarded=notify is not None)
+        else:
+            result = generate_media(profile, spec, names, lease.check,
+                                    notify=(lambda p, pid: notify(p, pid, job["credits"] > 0)) if notify else None)
+        if notify is not None:
+            notify(None, None, job["credits"] > 0)
         if not 0 < len(result) <= limit:
             raise ValueError("Ungültige Ergebnisgröße.")
         meta = {"size": len(result), "sha256": hashlib.sha256(result).hexdigest(), "media_type": media_type}

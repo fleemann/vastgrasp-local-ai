@@ -4,7 +4,7 @@ Mit diesem Paket kannst du Kursentwürfe erstellen und deinen Rechner für Text-
 
 ## Installation
 
-Unter Linux x86-64 öffnest du den [VastGrasp-Installer](https://vastgrasp.com/downloads/VastGrasp.flatpakref) mit einer Flatpak-fähigen Softwareverwaltung und bestätigst die Installation. Den Client findest du im Anwendungsmenü unter **VastGrasp Lokale KI**. Flatpak installiert die Python-Laufzeit. Zum Rechnen muss [Ollama](https://ollama.com/download) auf demselben Rechner laufen. Der Client öffnet ausgehende Verbindungen und benötigt weder Zugriff auf deine persönlichen Dateien noch den Docker-Socket.
+Unter Linux x86-64 öffnest du den [VastGrasp-Installer](https://vastgrasp.com/downloads/VastGrasp.flatpakref) mit einer Flatpak-fähigen Softwareverwaltung und bestätigst die Installation. Den Client findest du im Anwendungsmenü unter **VastGrasp Lokale KI**. Flatpak installiert die GNOME-Laufzeit für das Gerätefenster. Zum Rechnen muss [Ollama](https://ollama.com/download) auf demselben Rechner laufen. Die Browserkopplung öffnet kurzzeitig einen zufälligen Port auf 127.0.0.1. Für den Lastschutz liest die App GPU-Messwerte und die Linux-cgroup-Grenzen.
 
 Alternativ kannst du den gleichen signierten Installer aus dem Terminal starten:
 
@@ -13,7 +13,11 @@ flatpak install --user --from https://vastgrasp.com/downloads/VastGrasp.flatpakr
 flatpak run com.vastgrasp.LocalAI
 ```
 
-Wähle beim Start **1** für eigene Aufträge oder **2**, um auch freigegebene Aufträge anderer Konten zu bearbeiten. Melde dich auf VastGrasp an, kopple den Rechner unter „Meine Geräte“ und füge den Schlüssel bei der verdeckten Abfrage ein. Dafür muss dein Konto die Gerätefreigabe haben. Das Modell benötigt beim ersten Start mehrere GB. Mit Strg+C kannst du den Client beenden und unter „Meine Geräte“ den Schlüssel widerrufen. Deinstalliere die Anwendung in der Softwareverwaltung oder mit `flatpak uninstall --user com.vastgrasp.LocalAI`.
+Öffne **VastGrasp Lokale KI**. Der Standardbrowser öffnet die Geräteanmeldung auf vastgrasp.com. Melde dich dort an und bestätige die Kopplung. Das Gerätefenster zeigt anschließend **Verbunden**. Die Kopplung funktioniert auch auf einem Rechner ohne Modelle. Beim Wiederöffnen verwendet die App den gespeicherten Geräteschlüssel und übernimmt im Verdienstmodus eigene und freigegebene Aufträge. Mit **Pause**, **Fortsetzen** und **Beenden** steuerst du die Arbeit.
+
+Unter **Modellhilfe** findest du die Ollama-Installation und die Anleitung für Bild- und Videomodelle. Wenn Ollama läuft, kannst du dort den Download von **qwen2.5:7b** ausdrücklich bestätigen (rund 5 GB). Während des Downloads bleibt das Fenster bedienbar. Modelle und Resultate liegen beim jeweiligen lokalen Dienst. Das Gerätefenster prüft wiederkehrend, welche Profile einsatzbereit sind.
+
+Der Browser verwendet einen kurzlebigen Einmalcode mit PKCE. Die App speichert ausschließlich Gerätekennung und Geräteschlüssel in ihrem privaten Datenverzeichnis (0700, Gerätedatei 0600). Beim Flatpak liegt es unter `~/.var/app/com.vastgrasp.LocalAI/data/vastgrasp-device/`. Pilot und Staging verwenden separate Schlüssel. Unter „Meine Geräte“ kannst du den Zugriff widerrufen. Beim nächsten bestätigten HTTP 401 verwirft die App den widerrufenen Schlüssel und bietet **Erneut koppeln** an. Netzwerk- und Dienstausfälle übersteht die bestehende Kopplung. Deinstalliere die App über die Softwareverwaltung.
 
 Flatpak prüft Pakete und Updates gegen den Linux-Releaseschlüssel. Den ersten Vertrauensanker erhält die Softwareverwaltung mit der über HTTPS geladenen Installerdatei. Öffentlicher Fingerabdruck: `781E BBEF CE33 5EB9 6508 25E8 3C49 6CCF 853C CB74`. [Öffentlicher Schlüssel](packaging/linux/release-key.asc) · [Videoanleitung](https://vastgrasp.com/#lokale-ki)
 
@@ -43,6 +47,29 @@ vastgrasp --own --profile flux_image_v1 --once --secret-file /run/secrets/device
 ```
 
 Ohne `--profile` berücksichtigt der Client alle erkannten Profile einschließlich der bisherigen Kursentwürfe. Ohne `--once` läuft die Abfrage weiter. Für die Testplattform ergänze `--staging`. Das Ubuntu-Paket und den isolierten Container-Test beschreibt die [Paketbauanleitung](packaging/README.md).
+
+## Lastschutz im Linux-Gerätefenster
+
+Die Automatik verarbeitet pro geöffneter Geräteinstallation höchstens einen Auftrag gleichzeitig. Für NVIDIA benötigt sie NVML, für Linux PSI und cgroup v2. Bei mehreren GPUs verwendet sie die eindeutig zuordenbaren Dienstkarten. Für ComfyUI gleicht sie die gemeldete UUID oder eindeutigen Namen und Speicherausbau mit NVML ab. Für einen bereits geladenen Ollama-Runner prüft sie die Zugehörigkeit zum lokalen Dienstprozess. Bei mehrdeutigen Angaben gelten die Grenzen für alle sichtbaren Karten. Für gemeinsam mit anderen Diensten verwendete Rechner empfiehlt sich eine eigene, auf die gewünschte GPU begrenzte Ollama- oder ComfyUI-Instanz. Die lokalen Dienstadressen sind fest auf 127.0.0.1:11434 und 127.0.0.1:8188 begrenzt. Nach zehn durchgehend ruhigen Sekunden darf das Gerät Arbeit annehmen.
+
+| Messwert | Vor Auftragsbeginn | Während der Berechnung |
+|---|---|---|
+| Freier RAM, einschließlich sichtbarer cgroup-Grenzen | mindestens 4 GiB | mindestens 2 GiB |
+| Speicher-PSI, „some avg10“ | unter 1 % | unter 5 % |
+| CPU-PSI oder Anteil gedrosselter cgroup-Perioden | unter 10 % | unter 25 % |
+| Freier VRAM je sichtbarer Karte | Text 8 GiB, FLUX 10 GiB, LTX 22,25 GiB | mindestens 2 GiB |
+| GPU-Temperatur | unter 74 °C | unter 82 °C |
+| GPU-Fremdlast | unter 20 % | unter 40 % |
+
+Der native LTX-2.5-Testclip auf einer RTX 3090 hatte 512 × 384 Pixel und 49 Frames. ComfyUI meldete für das dynamisch geladene INT8-Diffusionsmodell 20.484 MiB. Die Startschwelle von 22.784 MiB enthält dafür rund 2,25 GiB Reserve und lässt Platz für Treiber und Desktop einer nominellen 24-GiB-Karte. Die gestagte Modellgröße ist keine Spitzenverbrauchsmessung. Bei längeren Clips und höherer Auflösung greift dieselbe laufende Notbremse.
+
+Auf einer einzelnen GPU zählt bereits vom lokalen Qwen-Modell belegter VRAM beim Start zum Textmodellbudget. 2 GiB müssen frei bleiben. Bei unklarer Prozesszuordnung gilt die gesamte GPU-Last als Fremdlast. Fehlende Pflichtmesswerte, ein ausgelasteter Rechner oder eine Benutzerpause stoppen den lokalen Auftragsprozess. Er beendet damit seine Ollama-Verbindung und Heartbeats. Bei ComfyUI fordert der Client den Abbruch ausschließlich für die von ihm erzeugte Prompt-ID an. Vor Medienaufträgen prüft er die leere Queue, CUDA und den gezielten Abbruchendpunkt. Die Plattform kann einen unterbrochenen Auftrag nach Lease-Ablauf erneut vergeben.
+
+**Grenzen des Schutzes.** 768 MiB virtueller Adressraum, 300 CPU-Sekunden (hart 305) und 30 Minuten Laufzeit begrenzen den Auftragsprozess. Die separaten Modelldienste verwalten ihren eigenen Speicher. Die App setzt für Ollama zwei CPU-Threads und Batchgröße 128 und fragt im Betrieb etwa sekündlich nach Messwerten. VRAM-Spitzen zwischen zwei Messungen, bereits gestartete GPU-Kernel, der Speicher des Modellcaches und die tatsächliche Reaktionszeit eines Modelldienstes lassen sich so nicht hart begrenzen. Gleichzeitige Fremdanfragen im selben Inferenzprozess lassen sich auf der GPU nicht sicher voneinander trennen. Der Client sendet keinen globalen GPU-Reset, Prozess-Kill an einen Modelldienst oder globalen ComfyUI-Interrupt. Für harte Dienst-RAM-/CPU-Grenzen muss der Betreiber sie am Modelldienst bzw. dessen Container setzen. Ohne unterstützte Telemetrie bleibt der Desktop gekoppelt und pausiert.
+
+Für automatisierte Bestandsinstallationen behalten die expliziten Betriebsarten `--own` und `--earn` ihre Bedienung mit Secret-Datei und ihrem eigenen Modellserver. Diese betreibergeführten CLI-Modi verwenden die bisherigen Auftrags- und Wire-Limits; der oben beschriebene Linux-Sensorwächter gehört zum grafischen Automatikbetrieb. Für die Browserkopplung des Testsystems startet `vastgrasp --staging` dasselbe Fenster.
+
+Nach jeder erfolgreichen oder abgebrochenen aktiven Fremdberechnung zeigt das Fenster **Erholung nach Fremdauftrag**. Die früheste nächste Annahme liegt eine halbe gemessene Inferenzdauer später, maximal 15 Minuten. Vier Minuten Fremdarbeit ergeben zwei Minuten Erholung. Leere Abfragen, eigene Aufträge und Uploadzeiten zählen nicht als Fremdarbeit. Der Zeitpunkt bleibt beim regulären Beenden und Wiederöffnen erhalten. Die Sensorprüfung läuft während der Erholung weiter.
 
 ## Workflows aus dem Quellcode ausführen
 

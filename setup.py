@@ -56,10 +56,10 @@ def report_profiles():
     print(json.dumps({"profiles": ready, "draft_profiles": [OWN_PROFILE, PROFILE] if TEXT in ready else []}))
 
 
-def validate_options(parser, args):
+def validate_options(parser, args, *, desktop=False):
     if args.staging and args.local_api:
         parser.error("--staging und --local-api schließen sich aus")
-    if any((args.once, args.staging, args.local_api, args.token_file, args.profile)) and not (args.own or args.earn):
+    if any((args.once, args.staging and not desktop, args.local_api, args.token_file, args.profile)) and not (args.own or args.earn):
         parser.error("Arbeitsoptionen benötigen --own oder --earn")
 
 

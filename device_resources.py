@@ -1,0 +1,186 @@
+"""Read-only Linux/NVIDIA telemetry. Missing mandatory sensors inhibit automatic work."""
+import ctypes as C
+from dataclasses import dataclass
+import math
+from pathlib import Path
+import time
+
+GIB = 1024**3
+# Headroom at admission includes a working allowance for a cold model.
+START_VRAM = {"ollama_text_v1": 8, "flux_image_v1": 10, "ltx_video_v1": 22.25}
+
+
+def pressure(path):
+    line = next(s for s in path.read_text().splitlines() if s.startswith("some "))
+    value = float(dict(field.split("=") for field in line.split()[1:])["avg10"])
+    if not 0 <= value <= 100:
+        raise ValueError("PSI")
+    return value
+
+
+def host_memory_cpu(counters=None):
+    mem = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())
+    headroom = int(mem["MemAvailable"].split()[0]) * 1024
+    cpu = pressure(Path("/proc/pressure/cpu"))
+    ram = pressure(Path("/proc/pressure/memory"))
+    record = next(s[3:] for s in Path("/proc/self/cgroup").read_text().splitlines() if s.startswith("0::"))
+    base = Path("/sys/fs/cgroup")
+    if not record.startswith("/") or ".." in Path(record).parts or not (base/"cgroup.controllers").is_file():
+        raise ValueError("cgroup v2")
+    group = base/record.lstrip("/")
+    while True:
+        if counters is not None:
+            stat = dict(line.split() for line in (group/"cpu.stat").read_text().splitlines())
+            if "nr_periods" in stat:
+                per, throttled = int(stat["nr_periods"]), int(stat["nr_throttled"])
+                old_per, old_throttled = counters.get(group, (per, throttled))
+                counters[group] = per, throttled
+                if per > old_per:
+                    cpu = max(cpu, 100*(throttled-old_throttled)/(per-old_per))
+        cpu = max(cpu, pressure(group/"cpu.pressure"))
+        ram = max(ram, pressure(group/"memory.pressure"))
+        if group == base:
+            # A namespaced mount may present its limited cgroup as the root.
+            if not (group/"memory.max").exists():
+                break
+        for limit in ("memory.max", "memory.high"):
+            value = (group/limit).read_text().strip()
+            if value != "max":
+                headroom = min(headroom, int(value)-int((group/"memory.current").read_text()))
+        if group == base:
+            break
+        group = group.parent
+    return headroom, cpu, ram
+
+
+class Memory(C.Structure):
+    _fields_ = [(name, C.c_ulonglong) for name in ("total", "free", "used")]
+
+
+class Utilization(C.Structure):
+    _fields_ = [("gpu", C.c_uint), ("memory", C.c_uint)]
+
+
+class Process(C.Structure):
+    _fields_ = [("pid", C.c_uint), ("memory", C.c_ulonglong),
+                ("gpu_instance", C.c_uint), ("compute_instance", C.c_uint)]
+
+
+class Sample(C.Structure):
+    _fields_ = [("pid", C.c_uint), ("timestamp", C.c_ulonglong),
+                ("sm", C.c_uint), ("memory", C.c_uint), ("encoder", C.c_uint), ("decoder", C.c_uint)]
+
+
+@dataclass(frozen=True)
+class GPU:
+    free: int
+    temp: int
+    busy: int
+    compute: frozenset
+    graphics: frozenset
+    loads: dict
+    name: str = ""
+    total: int = 0
+    uuid: str = ""
+
+
+class Nvidia:
+    def __init__(self):
+        self.lib = C.CDLL("libnvidia-ml.so.1")
+        self.call("nvmlInit_v2")
+
+    def call(self, name, *args):
+        if getattr(self.lib, name)(*args) != 0:
+            raise OSError("GPU-Messwert fehlt.")
+
+    def processes(self, gpu, kind):
+        count = C.c_uint(128)
+        rows = (Process * count.value)()
+        # v3's public process list uses nvmlProcessInfo_t (PID, bytes and MIG IDs).
+        self.call("nvmlDeviceGet"+kind+"RunningProcesses_v3", gpu, C.byref(count), rows)
+        return frozenset(p.pid for p in rows[:count.value])
+
+    def sample(self):
+        count = C.c_uint()
+        self.call("nvmlDeviceGetCount_v2", C.byref(count))
+        if not 1 <= count.value <= 16:
+            raise ValueError("GPU-Inventar")
+        cards = []
+        for index in range(count.value):
+            gpu = C.c_void_p()
+            self.call("nvmlDeviceGetHandleByIndex_v2", index, C.byref(gpu))
+            temp, mem, util = C.c_uint(), Memory(), Utilization()
+            self.call("nvmlDeviceGetTemperature", gpu, 0, C.byref(temp))
+            self.call("nvmlDeviceGetMemoryInfo", gpu, C.byref(mem))
+            self.call("nvmlDeviceGetUtilizationRates", gpu, C.byref(util))
+            if not (0 < mem.total and mem.free <= mem.total and 1 <= temp.value <= 125 and util.gpu <= 100):
+                raise ValueError("GPU-Messwerte")
+            compute = self.processes(gpu, "Compute")
+            graphics = self.processes(gpu, "Graphics")
+            loads = {}
+            # Optional attribution. Without a recent sample, use the total as the upper bound.
+            n = C.c_uint(512)
+            rows = (Sample*n.value)()
+            since = int((time.time()-2)*1000000)
+            status = self.lib.nvmlDeviceGetProcessUtilization(gpu, rows, C.byref(n), C.c_ulonglong(since))
+            if status == 0:
+                for row in rows[:n.value]:
+                    sm = max(row.sm, row.encoder, row.decoder)
+                    if sm <= 100 and row.timestamp >= since:
+                        loads[row.pid] = max(loads.get(row.pid, 0), sm)
+            name, uuid = C.create_string_buffer(128), C.create_string_buffer(96)
+            self.call("nvmlDeviceGetName", gpu, name, len(name))
+            self.call("nvmlDeviceGetUUID", gpu, uuid, len(uuid))
+            cards.append(GPU(mem.free, temp.value, util.gpu, compute, graphics, loads,
+                             name.value.decode("ascii"), mem.total, uuid.value.decode("ascii")))
+        return cards
+
+
+def foreign_load(gpu, service_pid):
+    # Exempt only a specific, attested local backend while processing our request.
+    if service_pid not in gpu.compute or service_pid in gpu.graphics:
+        return gpu.busy
+    others = (gpu.graphics | gpu.compute | gpu.loads.keys()) - {service_pid}
+    if not others:
+        return 0
+    # Account for utilization not explained by the service, as well as known competitors.
+    own = gpu.loads.get(service_pid, 0)
+    return min(100, max(gpu.busy-own, sum(gpu.loads.get(pid, 0) for pid in others)))
+
+
+def allowed(host, gpus, active=False, service_pid=None, cached_text=0):
+    """Return the permitted profiles or a user-visible reason for pausing."""
+    available, cpu, memory = host
+    if not gpus or not all(math.isfinite(x) for x in host):
+        return [], "Messwerte fehlen"
+    if available < (2 if active else 4)*GIB or memory >= (5 if active else 1):
+        return [], "RAM-Reserve oder Speicherdruck"
+    if cpu >= (25 if active else 10):
+        return [], "CPU-Druck"
+    if max(g.temp for g in gpus) >= (82 if active else 74):
+        return [], "GPU-Temperatur"
+    if max(foreign_load(g, service_pid if active else None) for g in gpus) >= (40 if active else 20):
+        return [], "GPU-Fremdlast"
+    free = min(g.free for g in gpus)
+    profiles = []
+    for profile, gib in START_VRAM.items():
+        minimum = gib*GIB
+        if len(gpus) == 1 and profile == "ollama_text_v1":
+            minimum = max(2*GIB, minimum-cached_text)
+        if free >= (2*GIB if active else minimum):
+            profiles.append(profile)
+    return profiles, "" if profiles else "VRAM-Reserve"
+
+
+class Recovery:
+    def __init__(self, seconds=10):
+        self.since = None
+        self.seconds = seconds
+
+    def ready(self, healthy, now):
+        if not healthy:
+            self.since = None
+        elif self.since is None:
+            self.since = now
+        return self.since is not None and now-self.since >= self.seconds
+

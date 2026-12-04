@@ -4,8 +4,8 @@
   <metadata_license>CC0-1.0</metadata_license>
   <name>VastGrasp Lokale KI</name>
   <summary>Texte, Bilder und Videos lokal berechnen</summary>
-  <description><p>Verbinde diesen Rechner mit deinem VastGrasp-Konto. Wähle beim Start, ob er nur eigene Aufträge oder auch freigegebene Fremdaufträge übernimmt. Der Client erkennt die installierten Modelle in Ollama und ComfyUI.</p></description>
+  <description><p>Verbinde diesen Rechner mit deinem VastGrasp-Konto. Kopple ihn im Browser. Im Gerätefenster kannst du den Verdienstmodus pausieren und fortsetzen. Der Client erkennt die installierten Modelle in Ollama und ComfyUI.</p></description>
   <launchable type="desktop-id">com.vastgrasp.LocalAI.desktop</launchable>
   <url type="homepage">https://vastgrasp.com/</url>
-  <releases><release version="1.1.0" date="2026-12-04"/><release version="1.0.0" date="2026-12-03"/></releases>
+  <releases><release version="1.2.0" date="2026-12-04"/><release version="1.1.0" date="2026-12-04"/><release version="1.0.0" date="2026-12-03"/></releases>
 </component>

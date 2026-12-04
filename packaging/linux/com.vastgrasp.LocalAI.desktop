@@ -4,5 +4,5 @@ Name=VastGrasp Lokale KI
 Comment=Kursentwürfe, Texte, Bilder und Videos auf diesem Rechner berechnen
 Exec=vastgrasp
 Icon=com.vastgrasp.LocalAI
-Terminal=true
+Terminal=false
 Categories=Education;

@@ -1,12 +1,14 @@
 # Installer bauen und prüfen
 
-Die Desktopstarter verwenden den Geräteclient aus diesem Repository. Sie fragen den Betriebsmodus bei jedem Start ab. Eine Neuinstallation startet keinen Hintergrunddienst und legt keinen Geräteschlüssel auf dem Datenträger ab.
+Unter Linux öffnet der Menüeintrag das grafische Gerätefenster. Browseranmeldung, lokal gespeicherte Gerätekopplung und Lastschutz gehören zum normalen Start. Die native Windows- und macOS-Bedienung sowie die expliziten CLI-Modi behalten ihre bisherigen Einstiegspunkte.
 
 ## Linux
 
 Auf einem Linux-x86-64-Baurechner mit Flatpak, GnuPG, AppStream Compose und OSTree führt `packaging/linux/build.sh AUSGABE` den signierten Paketbau durch. Setze `GNUPGHOME` auf den privaten Schlüsselbund und `SIGNING_FINGERPRINT` auf den vollständigen, unabhängig geprüften Fingerabdruck. Der Schlüssel muss im GPG-Agent für diesen Lauf entsperrt sein. Vor einem Folge-Release wird das bisherige OSTree-Repository nach `AUSGABE/repo` übernommen. So bleiben ältere Objekte für laufende Updates verfügbar. Sichere den verschlüsselten Schlüsselbund und das Widerrufszertifikat außerhalb des öffentlichen Repositorys.
 
-Prüfe über eine separate Benutzerinstallation den Signaturnachweis mit `ostree --repo=PFAD_ZUM_BENUTZERREPO show --gpg-verify-remote=vastgrasp COMMIT`, den Desktopstart und die Kopplung. Veröffentlicht werden nur die signierten OSTree-Objekte, Referenzen und Repository-Metadaten im Branch `flatpak-stable` sowie die zugehörige `.flatpakref` auf vastgrasp.com. Der Client erhält Netzwerkzugriff. Die Berechnung übernehmen die lokalen Ollama- und ComfyUI-Dienste.
+Prüfe über eine separate Benutzerinstallation den Signaturnachweis mit `ostree --repo=PFAD_ZUM_BENUTZERREPO show --gpg-verify-remote=vastgrasp COMMIT`, den Desktopstart und die Kopplung. Veröffentlicht werden nur die signierten OSTree-Objekte, Referenzen und Repository-Metadaten im Branch `flatpak-stable` sowie die zugehörige `.flatpakref` auf vastgrasp.com. Der Client erhält Netzwerk- und Displayzugriff, GPU-Gerätezugriff für NVML sowie Lesezugriff auf /sys/fs/cgroup. Die Berechnung übernehmen die lokalen Ollama- und ComfyUI-Dienste.
+
+Das veröffentlichte [Ubuntu-Paket](https://raw.githubusercontent.com/fleemann/vastgrasp-local-ai/flatpak-stable/packages/vastgrasp-local-ai_1.2.0_all.deb) trägt eine [abgetrennte Paketsignatur](https://raw.githubusercontent.com/fleemann/vastgrasp-local-ai/flatpak-stable/packages/vastgrasp-local-ai_1.2.0_all.deb.asc). Zum Prüfen importiere `packaging/linux/release-key.asc` in einen separaten Schlüsselbund, gleiche den Fingerabdruck mit dem Installer ab und prüfe `gpg --verify vastgrasp-local-ai_1.2.0_all.deb.asc vastgrasp-local-ai_1.2.0_all.deb`.
 
 ## Ubuntu-Paket lokal installieren und testen
 

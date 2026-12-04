@@ -12,11 +12,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     add_work_options(parser)
     args = parser.parse_args()
-    validate_options(parser, args)
+    validate_options(parser, args, desktop=sys.platform.startswith("linux"))
     if args.check:
         return report_profiles()
     if args.own or args.earn:
         return run_worker(args)
+    if sys.platform.startswith("linux"):
+        from device_desktop import desktop
+        return desktop("staging" if args.staging else "pilot")
     print("VastGrasp · Lokale KI")
     print("1  Nur eigene Entwürfe und Generierungsaufträge berechnen")
     print("2  Auch freigegebene Fremdaufträge berechnen und Credits verdienen")
@@ -42,7 +45,7 @@ if __name__ == "__main__":
         sys.exit(f"Verbindung abgewiesen (HTTP {exc.code}). Prüfe die Gerätefreigabe.")
     except (OSError, ValueError, RuntimeError):
         sys.exit("Auftrag fehlgeschlagen. Prüfe Gerätefreigabe, lokale Dienste und Profilgrenzen.")
-    if len(sys.argv) == 1 and sys.stdin.isatty():
+    if not sys.platform.startswith("linux") and len(sys.argv) == 1 and sys.stdin.isatty():
         try:
             input("Eingabetaste zum Schließen.")
         except (EOFError, KeyboardInterrupt):

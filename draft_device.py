@@ -41,7 +41,7 @@ def ensure_model():
         exchange(api + "pull", {"model": MODEL, "stream": False}, timeout=1800)
 
 
-def generate(topic):
+def generate(topic, *, guarded=False):
     system = (
         "Erstelle einen fachlich richtigen deutschen Kursentwurf für Anfänger zum genannten Thema. "
         "Genau drei aufeinander aufbauende Kapitel. Pro Kapitel: Titel, konkretes Lernziel, "
@@ -55,13 +55,15 @@ def generate(topic):
         "options": {"temperature": 0.2, "num_predict": 1500},
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": topic}],
     }
+    if guarded:
+        body["options"].update(num_thread=2, num_batch=128, num_gpu=-1)
     row = exchange("http://127.0.0.1:11434/api/chat", body, timeout=220)
     if row.get("done") is not True or row.get("done_reason") == "length":
         raise ValueError("Ollama hat den Entwurf nicht vollständig ausgegeben.")
     return json.loads(row["message"]["content"])
 
 
-def one(origin, token, profile=PROFILE):
+def one(origin, token, profile=PROFILE, *, notify=None):
     check_origin(origin)
     base = origin + "/v1/device/"
     job = exchange(base + "jobs/next?profiles=" + profile, token=token)["job"]
@@ -80,7 +82,11 @@ def one(origin, token, profile=PROFILE):
     ):
         raise ValueError("Ungültige Zuteilung.")
     print("Auftrag angenommen. Ollama erstellt den Entwurf.", flush=True)
-    result = generate(accepted["topic"])
+    if notify is not None:
+        notify(TEXT, None, profile == PROFILE)
+    result = generate(accepted["topic"], guarded=notify is not None)
+    if notify is not None:
+        notify(None, None, profile == PROFILE)
     for delay in (0, 2, 5, 10):
         time.sleep(delay)
         try:

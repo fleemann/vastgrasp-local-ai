@@ -13,7 +13,7 @@ if [ -z "$trusted" ] || [ "$SIGNING_FINGERPRINT" != "$trusted" ]; then
     exit 1
 fi
 app=com.vastgrasp.LocalAI
-runtime=org.freedesktop.Platform/x86_64/25.08
+runtime=org.gnome.Platform/x86_64/50
 mkdir -p "$output"
 build=$(mktemp -d)
 trap 'rm -rf -- "$build"' EXIT
@@ -22,7 +22,7 @@ cat > "$build/metadata" <<EOF
 [Application]
 name=$app
 runtime=$runtime
-sdk=org.freedesktop.Sdk/x86_64/25.08
+sdk=org.gnome.Sdk/x86_64/50
 EOF
 python3 "$root/packaging/payload.py" "$build/files/lib/vastgrasp"
 cat > "$build/files/bin/vastgrasp" <<'EOF'
@@ -34,7 +34,7 @@ install -Dm644 "$sources/$app.desktop" "$build/files/share/applications/$app.des
 install -Dm644 "$sources/$app.png" "$build/files/share/icons/hicolor/256x256/apps/$app.png"
 install -Dm644 "$sources/$app.metainfo.xml" "$build/files/share/metainfo/$app.metainfo.xml"
 appstreamcli compose --no-net --prefix=/files --origin="$app" --components="$app" --data-dir="$build/files/share/app-info/xmls" --icons-dir="$build/files/share/app-info/icons/flatpak" "$build"
-flatpak build-finish --command=vastgrasp --share=network "$build"
+flatpak build-finish --command=vastgrasp --share=network --socket=wayland --socket=fallback-x11 --share=ipc --device=dri --filesystem=/sys/fs/cgroup:ro "$build"
 flatpak build-export --no-update-summary --gpg-sign="$SIGNING_FINGERPRINT" --gpg-homedir="$GNUPGHOME" "$output/repo" "$build" stable
 flatpak build-update-repo --title="VastGrasp Lokale KI" --default-branch=stable --gpg-sign="$SIGNING_FINGERPRINT" --gpg-homedir="$GNUPGHOME" "$output/repo"
 pub=$(gpg --batch --homedir "$GNUPGHOME" --export "$SIGNING_FINGERPRINT" | base64 -w0)

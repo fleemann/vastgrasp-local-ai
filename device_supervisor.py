@@ -1,0 +1,358 @@
+"""Single-child automatic worker. The desktop owns the lease worker and cancels only its requests."""
+import ctypes
+import multiprocessing
+import os
+from pathlib import Path
+import resource
+import re
+import threading
+import time
+from urllib.error import HTTPError
+
+import compute_device
+import draft_device
+from compute_profiles import COMFY, MODEL, OLLAMA, TEXT, probe_services
+from device_http import exchange
+from device_link import SITES
+from device_resources import Nvidia, allowed, host_memory_cpu, Recovery
+
+
+def do_work(send, parent, origin, token, profiles):
+    try:
+        # A vanished desktop closes inference sockets even after an unclean desktop exit.
+        if ctypes.CDLL(None).prctl(1, 15, 0, 0, 0) != 0 or os.getppid() != parent:
+            return
+        os.nice(10)
+        resource.setrlimit(resource.RLIMIT_AS, (768*1024**2, 768*1024**2))
+        resource.setrlimit(resource.RLIMIT_CPU, (300, 305))
+        def notify(profile, prompt, paid):
+            send.send(("active", profile, prompt, paid, time.monotonic()))
+        drafts = TEXT in profiles
+        done = drafts and draft_device.one(origin, token, draft_device.OWN_PROFILE, notify=notify)
+        if not done:
+            done = compute_device.one(origin, token, profiles, False, allow_missing=drafts, notify=notify)
+        if drafts and not done:
+            done = draft_device.one(origin, token, notify=notify)
+        send.send(("finished", bool(done)))
+    except HTTPError as exc:
+        abort = exc.code == 401 and exc.geturl().startswith(origin+"/v1/device/")
+        send.send(("revoked" if abort else "retry",))
+    except Exception:
+        send.send(("retry",))
+    finally:
+        send.close()
+
+
+def listener_pid(pid, port):
+    """Only attribute a GPU PID to a backend if it or its ancestor owns the listening socket."""
+    inodes = set()
+    for name in ("tcp", "tcp6"):
+        for row in (Path("/proc/net")/name).read_text().splitlines()[1:]:
+            fields = row.split()
+            if fields[3] == "0A" and int(fields[1].split(":")[1], 16) == port:
+                inodes.add("socket:["+fields[9]+"]")
+    if not inodes:
+        return False
+    for _ in range(8):
+        if pid <= 1:
+            break
+        proc = Path("/proc")/str(pid)
+        try:
+            for fd in (proc/"fd").iterdir():
+                try:
+                    if os.readlink(fd) in inodes:
+                        return True
+                except FileNotFoundError:
+                    continue
+            pid = int((proc/"stat").read_text().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError):
+            return False
+    return False
+
+
+def comfy_cards(cards, devices):
+    """CUDA ordinals are service-local. Match the complete visible set or keep all cards."""
+    if not devices:
+        return cards
+    indices = set()
+    for device in devices:
+        if device.get("type") != "cuda":
+            return cards
+        if device.get("uuid"):
+            matches = [i for i,c in enumerate(cards) if c.uuid == device["uuid"]]
+        else:
+            name = re.sub(r"^cuda:[0-9]+\s+", "", str(device.get("name", ""))).split(" : ")[0]
+            total = device.get("vram_total")
+            matches = [i for i,c in enumerate(cards) if name == c.name and type(total) is int
+                       and 0 < total <= c.total and total >= c.total*0.95]
+        if len(matches) != 1 or matches[0] in indices:
+            return cards
+        indices.add(matches[0])
+    return [cards[i] for i in sorted(indices)]
+
+
+def ollama_cards(cards, cached_text):
+    if len(cards) < 2 or not cached_text:
+        return cards
+    # Only use specific cards if every computing PID can be accounted for and
+    # the serving runner has the one installed target model resident.
+    hits = [c for c in cards if any(listener_pid(pid, 11434) for pid in c.compute-c.graphics)]
+    return hits or cards
+
+
+def service_pid(cards, profile, prompt):
+    if not profile:
+        return None
+    pids = set().union(*(g.compute - g.graphics for g in cards))
+    port = 11434 if profile == TEXT else 8188
+    for pid in pids:
+        if listener_pid(pid, port):
+            return pid
+    # A sandbox can hide the host PID namespace. With a single visible GPU, a
+    # single compute context and a live VRAM allocation on our local backend,
+    # that context is identifiable without host process access.
+    if len(cards) != 1 or len(cards[0].compute) != 1 or len(pids) != 1:
+        return None
+    if profile == TEXT:
+        models = exchange(OLLAMA+"/ps", timeout=1)["models"]
+        if len(models) == 1 and models[0].get("name") == MODEL and models[0].get("size_vram", 0) > 0:
+            return next(iter(pids))
+    elif prompt:
+        running = exchange(COMFY+"/queue", timeout=1, limit=1024**2)["queue_running"]
+        stats = exchange(COMFY+"/system_stats", timeout=1)["devices"]
+        if (len(running) == 1 and running[0][1] == prompt and len(stats) == 1
+                and stats[0].get("type") == "cuda" and stats[0].get("torch_vram_total", 0) > 0):
+            return next(iter(pids))
+    return None
+
+
+class Worker:
+    def __init__(self, origin, token, profiles):
+        ctx = multiprocessing.get_context("spawn")
+        self.events, sender = ctx.Pipe(duplex=False)
+        self.proc = ctx.Process(target=do_work, args=(sender, os.getpid(), origin, token, profiles), daemon=True)
+        self.profile = self.prompt = None
+        self.paid_start = None
+        self.paid_seconds = 0
+        self.last_profile = None
+        self.offered_profiles = set(profiles)
+        self.started_job = False
+        self.result = "retry"
+        self.started = time.monotonic()
+        self.proc.start()
+        sender.close()
+
+    def drain(self):
+        while self.events.poll():
+            try:
+                kind, *args = self.events.recv()
+            except EOFError:
+                break
+            if kind == "active":
+                self.profile, self.prompt, paid, when = args
+                if paid and self.profile and self.paid_start is None:
+                    self.paid_start = when
+                if self.profile is None and self.paid_start is not None:
+                    self.paid_seconds += max(0, when-self.paid_start)
+                    self.paid_start = None
+                if self.profile:
+                    self.last_profile = self.profile
+                    self.started_job = True
+            else:
+                self.result = kind
+
+    def close(self):
+        if self.proc.is_alive():
+            self.proc.terminate()
+            self.proc.join(1)
+            if self.proc.is_alive():
+                self.proc.kill()
+        self.proc.join()
+        self.drain()
+        if self.paid_start is not None:
+            self.paid_seconds += max(0, time.monotonic()-self.paid_start)
+            self.paid_start = None
+        self.events.close()
+        self.proc.close()
+        if self.prompt:
+            # A submit might already have reached the local HTTP server.
+            for delay in (0, 0.5, 1):
+                time.sleep(delay)
+                try:
+                    r = exchange(COMFY+"/api/jobs/"+self.prompt+"/cancel", {}, timeout=1)
+                    if r.get("cancelled") is True:
+                        break
+                except (OSError, ValueError):
+                    pass
+
+
+def inventory():
+    import uuid
+    profiles, services = probe_services()
+    devices = []
+    if any(p != TEXT for p in profiles):
+        try:
+            q = exchange(COMFY+"/queue", timeout=2, limit=1024**2)
+            # Verify support for ID-scoped cancellation before admitting media.
+            route = COMFY+"/api/jobs/"+str(uuid.uuid4())+"/cancel"
+            safe = not q["queue_running"] and not q["queue_pending"] and exchange(route, {}, timeout=2)=={"cancelled": False}
+            devices = exchange(COMFY+"/system_stats", timeout=2)["devices"]
+            gpu = bool(devices) and all(d["type"] == "cuda" for d in devices)
+        except (OSError, ValueError, KeyError, TypeError):
+            safe = gpu = False
+        if not (safe and gpu):
+            profiles = [p for p in profiles if p == TEXT]
+    cached_text = 0
+    if TEXT in profiles:
+        try:
+            models = exchange(OLLAMA+"/ps", timeout=2)["models"]
+            if len(models) == 1 and models[0].get("name") == MODEL:
+                cached_text = max(0, int(models[0]["size_vram"]))
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
+    return profiles, services, cached_text, devices
+
+
+class TimedProbe:
+    """A wedged driver read must not wedge the supervisor or create more reader threads."""
+    def __init__(self):
+        self.thread = None
+
+    def read(self, sample):
+        if self.thread and self.thread.is_alive():
+            raise TimeoutError("Sensormessung steht aus.")
+        value = []
+        def run():
+            try:
+                value.append(sample())
+            except Exception:
+                pass
+        self.thread = threading.Thread(target=run, daemon=True)
+        self.thread.start()
+        self.thread.join(4)
+        if not value:
+            raise OSError("Sensormessung fehlt.")
+        return value[0]
+
+
+def recovery_seconds(work_seconds):
+    return min(900, max(0, work_seconds)/2)
+
+
+def automatic(environment, token, controls, show, *, store=None):
+    origin = SITES[environment][1]
+    sensor = worker = None
+    recovery = Recovery()
+    profiles, services = [], []
+    cached_text = 0
+    devices = []
+    counters = {}
+    last_services = set()
+    next_probe = next_poll = health_at = 0
+    link = "Verbindung wird geprüft"
+    rest_until = time.monotonic() + (store.rest_left() if store else 0)
+    probe = TimedProbe()
+    def finish():
+        nonlocal worker, rest_until
+        worker.close()
+        rest = recovery_seconds(worker.paid_seconds)
+        if rest:
+            rest_until = time.monotonic()+rest
+            if store:
+                store.save_rest(rest)
+        result = worker.result
+        worker = None
+        return result
+
+    try:
+        while not controls.stop.is_set():
+            now = time.monotonic()
+            if worker:
+                worker.drain()
+                if not worker.proc.is_alive():
+                    result = finish()
+                    if result == "revoked":
+                        return result
+                    next_poll = now + (10 if result == "finished" else 20)
+                    if result == "retry":
+                        link = "Gekoppelt · Auftrag unterbrochen, erneute Prüfung"
+            if not worker and now >= health_at:
+                try:
+                    # The existing preview route maps this name to zero capabilities.
+                    exchange(origin+"/v1/device/jobs/next?profiles=none", token=token, timeout=4)
+                    link = "Verbunden"
+                except HTTPError as exc:
+                    if exc.code == 401:
+                        return "revoked"
+                    link = "Gekoppelt · Plattformzugriff vorübergehend gesperrt"
+                except (OSError, ValueError):
+                    link = "Gekoppelt · Plattform nicht erreichbar"
+                health_at = now + (60 if link == "Verbunden" else 15)
+            if not worker and now >= next_probe:
+                profiles, services, cached_text, devices = inventory()
+                last_services.update(services)
+                next_probe = time.monotonic()+12
+            reason = ""
+            permits = []
+            if controls.paused.is_set():
+                reason = "Manuell pausiert"
+            elif not profiles:
+                if services:
+                    reason = "Modelle fehlen oder GPU-Dienst noch nicht bereit"
+                else:
+                    reason = "Lokale Dienste nicht erreichbar"
+                if last_services - set(services):
+                    reason += " · zuvor erkannt: " + ", ".join(sorted(last_services-set(services)))
+            elif not worker and link != "Verbunden":
+                reason = "Warte auf Plattform"
+            else:
+                try:
+                    snapshot_profile = worker.last_profile if worker else None
+                    phase = worker.profile if worker else None
+                    prompt = worker.prompt if worker else None
+                    def sample():
+                        nonlocal sensor
+                        if sensor is None:
+                            sensor = Nvidia()
+                        cards = sensor.sample()
+                        host = host_memory_cpu(counters)
+                        active = bool(snapshot_profile)
+                        consider = [snapshot_profile] if active else profiles
+                        permits = []
+                        reasons = []
+                        for profile in consider:
+                            targets = ollama_cards(cards, cached_text) if profile == TEXT else comfy_cards(cards, devices)
+                            pid = service_pid(targets, phase, prompt) if active and phase else None
+                            acceptable, why = allowed(host, targets, active, pid, cached_text)
+                            if profile in acceptable:
+                                permits.append(profile)
+                            else:
+                                reasons.append(why or "VRAM-Reserve für installierte Modelle")
+                        return permits, reasons
+                    permits, reasons = probe.read(sample)
+                    if not permits or worker and not snapshot_profile and not worker.offered_profiles.issubset(permits):
+                        reason = reasons[0] if reasons else "Ressourcen werden erneut geprüft"
+                except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration, AttributeError):
+                    reason = "Erforderliche GPU- oder Linux-Messwerte fehlen"
+            if worker and now-worker.started > 1800:
+                reason = "Zeitlimit erreicht"
+            if reason or controls.stop.is_set() or controls.paused.is_set():
+                recovery.ready(False, now)
+                if worker:
+                    finish()
+                show(link, reason or "Manuell pausiert")
+            elif worker:
+                show(link, "Berechnet " + worker.profile if worker.profile else "Bereit · prüft Aufträge")
+            elif now < rest_until:
+                recovery.ready(True, now)
+                show(link, "Erholung nach Fremdauftrag")
+            elif recovery.ready(True, now):
+                show(link, "Bereit · " + ", ".join(permits))
+                if now >= next_poll:
+                    worker = Worker(origin, token, permits)
+            else:
+                show(link, "Ressourcenprüfung · wartet auf 10 ruhige Sekunden")
+            controls.wait(1)
+    finally:
+        if worker:
+            finish()
