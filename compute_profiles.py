@@ -13,6 +13,7 @@ import zlib
 from http.client import HTTPException
 from urllib import error, parse, request
 
+import cpu_scene
 from compute_graphs import flux_graph, video_graph
 from device_http import check_origin, direct_open, exchange, transfer
 
@@ -26,6 +27,7 @@ COMFY = "http://127.0.0.1:8188"
 MIB = 1024 * 1024
 INPUT_LIMIT = 16 * MIB
 OUTPUTS = {
+    cpu_scene.PROFILE: ("video/mp4", cpu_scene.LIMIT),
     FLUX: ("image/png", 16 * MIB),
     LTX: ("video/mp4", 64 * MIB),
     TEXT: ("text/plain", 256 * 1024),
@@ -89,21 +91,26 @@ def validate(profile, spec, inputs):
         ):
             raise ValueError("Kontext reicht für den Auftrag nicht aus.")
         return
-    fields = {"prompt", "seed", "width", "height"}
-    if profile == LTX:
-        fields.update(("negative", "frames", "fps"))
-    if (spec.keys() != fields or not plain(spec["prompt"], 16000)
-            or not integer(spec["seed"], 0, 2**53 - 1)):
-        raise ValueError("Ungültige Bildparameter.")
-    w, h = spec["width"], spec["height"]
-    if (not all(integer(v, 128, 1920) and v % 16 == 0 for v in (w, h))
-            or w * h > 1920 * 1088 or len(inputs) > 3):
-        raise ValueError("Bildgröße oder Referenzanzahl überschreitet das Limit.")
-    if profile == LTX and (len(inputs) != 1 or not plain(spec["negative"], 8000, empty=True)
-                            or not integer(spec["frames"], 9, 289) or spec["frames"] % 8 != 1
-                            or not integer(spec["fps"], 1, 30) or spec["frames"] - 1 > spec["fps"] * 12
-                            or w * h > 1280 * 736):
-        raise ValueError("Ungültige Videoparameter.")
+    if profile == cpu_scene.PROFILE:
+        cpu_scene.validate_spec(spec)
+        if len(inputs) != 1:
+            raise ValueError("Eine CPU-Szene benötigt genau ein PNG.")
+    else:
+        fields = {"prompt", "seed", "width", "height"}
+        if profile == LTX:
+            fields.update(("negative", "frames", "fps"))
+        if (spec.keys() != fields or not plain(spec["prompt"], 16000)
+                or not integer(spec["seed"], 0, 2**53 - 1)):
+            raise ValueError("Ungültige Bildparameter.")
+        w, h = spec["width"], spec["height"]
+        if (not all(integer(v, 128, 1920) and v % 16 == 0 for v in (w, h))
+                or w * h > 1920 * 1088 or len(inputs) > 3):
+            raise ValueError("Bildgröße oder Referenzanzahl überschreitet das Limit.")
+        if profile == LTX and (len(inputs) != 1 or not plain(spec["negative"], 8000, empty=True)
+                                or not integer(spec["frames"], 9, 289) or spec["frames"] % 8 != 1
+                                or not integer(spec["fps"], 1, 30) or spec["frames"] - 1 > spec["fps"] * 12
+                                or w * h > 1280 * 736):
+            raise ValueError("Ungültige Videoparameter.")
     for item in inputs:
         if (not isinstance(item, dict) or item.keys() != {"url", "media_type", "sha256", "size"}
                 or item.get("media_type") != "image/png"
@@ -305,6 +312,8 @@ def probe_services(selected=None):
                 ready.append(profile)
     except (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError):
         pass
+    if cpu_scene.available():
+        ready.append(cpu_scene.PROFILE)
     return ready, services
 
 

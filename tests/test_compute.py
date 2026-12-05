@@ -150,7 +150,7 @@ class Profiles(unittest.TestCase):
             if url.endswith("/tags"):
                 return {"models": [{"name": "other"}]}
             return info
-        with patch.object(p, "exchange", side_effect=probe):
+        with patch.object(p, "exchange", side_effect=probe), patch.object(p.cpu_scene, "available", return_value=False):
             self.assertEqual(p.ready_profiles(), [p.FLUX])
             del info["ReferenceLatent"]
             self.assertEqual(p.ready_profiles(), [])

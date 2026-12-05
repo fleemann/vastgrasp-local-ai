@@ -7,6 +7,7 @@ from datetime import datetime
 from http.client import HTTPException
 from urllib import error
 
+import cpu_scene
 from compute_profiles import (
     OUTPUTS,
     TEXT,
@@ -88,6 +89,12 @@ def one(origin, token, profiles, own_only, *, allow_missing=False, notify=None, 
     check_origin(origin)
     if not profiles or any(p not in OUTPUTS for p in profiles):
         return False
+    if cpu_scene.PROFILE in profiles:
+        from device_resources import cpu_scene_admitted
+        if not cpu_scene_admitted():
+            profiles = [p for p in profiles if p != cpu_scene.PROFILE]
+            if not profiles:
+                return False
     base = origin + "/v1/device/compute/"
     offer = {"profiles": profiles, "own_only": own_only}
     if TEXT2 in profiles:
@@ -102,6 +109,10 @@ def one(origin, token, profiles, own_only, *, allow_missing=False, notify=None, 
         job = exchange(base + "next", offer, token)["job"]
     except error.HTTPError as exc:
         # Older servers still serve drafts.
+        if exc.code == 422 and cpu_scene.PROFILE in offer["profiles"]:
+            exc.close()
+            legacy = [p for p in profiles if p != cpu_scene.PROFILE]
+            return one(origin, token, legacy, own_only, allow_missing=allow_missing, notify=notify, selected=selected)
         if exc.code == 422 and "text_caps" in offer:
             exc.close()
             legacy = [p for p in profiles if p != TEXT2]
@@ -138,14 +149,20 @@ def one(origin, token, profiles, own_only, *, allow_missing=False, notify=None, 
     media_type, limit = OUTPUTS[profile][0], output_limit(profile, spec)
     with Lease(lambda: exchange(route + "heartbeat", {}, token, timeout=5), claim.get("deadline")) as lease:
         names = []
+        png = None
         for item, key in zip(inputs, keys):
             data = retry(lambda: blob(item["url"], origin, key, limit=item["size"], check=lease.check), lease.check)
             if len(data) != item["size"] or hashlib.sha256(data).hexdigest() != item["sha256"]:
                 raise ValueError("Beschädigte PNG-Referenz.")
-            names.append(upload_ref(still_png(data), lease.check))
+            if profile == cpu_scene.PROFILE:
+                png = data
+            else:
+                names.append(upload_ref(still_png(data), lease.check))
         if notify is not None:
             notify(profile, None, job["credits"] > 0)
-        if profile in (TEXT, TEXT2):
+        if profile == cpu_scene.PROFILE:
+            result = cpu_scene.render(png, spec, lease.check)
+        elif profile in (TEXT, TEXT2):
             try:
                 result = generate_text(spec, lease.check, guarded=notify is not None, selected=selected)
             except (OSError, ValueError, HTTPException, RuntimeError) as exc:

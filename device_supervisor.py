@@ -10,12 +10,13 @@ import threading
 import time
 from urllib.error import HTTPError
 
+import cpu_scene
 import compute_device
 import draft_device
 from compute_profiles import COMFY, MODEL, OLLAMA, TEXT, TEXT2, discover_models, tier_models, probe_services
 from device_http import exchange
 from device_link import SITES
-from device_resources import Nvidia, allowed, host_memory_cpu, Recovery
+from device_resources import Nvidia, allowed, cpu_scene_admitted, host_memory_cpu, Recovery
 
 
 def do_work(send, parent, origin, token, profiles, models):
@@ -194,7 +195,7 @@ def inventory(selected=None):
     import uuid
     profiles, services = probe_services(selected)
     devices = []
-    if any(p not in (TEXT, TEXT2) for p in profiles):
+    if any(p not in (TEXT, TEXT2, cpu_scene.PROFILE) for p in profiles):
         try:
             q = exchange(COMFY+"/queue", timeout=2, limit=1024**2)
             # Verify support for ID-scoped cancellation before admitting media.
@@ -205,7 +206,7 @@ def inventory(selected=None):
         except (OSError, ValueError, KeyError, TypeError):
             safe = gpu = False
         if not (safe and gpu):
-            profiles = [p for p in profiles if p in (TEXT, TEXT2)]
+            profiles = [p for p in profiles if p in (TEXT, TEXT2, cpu_scene.PROFILE)]
     cached_text = {}
     if TEXT in profiles or TEXT2 in profiles:
         try:
@@ -324,15 +325,26 @@ def automatic(environment, token, controls, show, *, store=None):
                     prompt = worker.prompt if worker else None
                     def sample():
                         nonlocal sensor
-                        if sensor is None:
-                            sensor = Nvidia()
-                        cards = sensor.sample()
-                        host = host_memory_cpu(counters)
+                        host = host_memory_cpu(None if snapshot_profile == cpu_scene.PROFILE else counters)
                         active = bool(snapshot_profile)
                         consider = [snapshot_profile] if active else profiles
                         permits = []
                         reasons = []
-                        for profile in consider:
+                        if cpu_scene.PROFILE in consider:
+                            if cpu_scene_admitted(active, host):
+                                permits.append(cpu_scene.PROFILE)
+                            else:
+                                reasons.append("CPU-Druck, RAM-Reserve oder freier Speicher")
+                        gpu_profiles = [p for p in consider if p != cpu_scene.PROFILE]
+                        if not gpu_profiles:
+                            return permits, reasons
+                        try:
+                            if sensor is None:
+                                sensor = Nvidia()
+                            cards = sensor.sample()
+                        except (OSError, ValueError, AttributeError):
+                            return permits, reasons + ["Erforderliche GPU- oder Linux-Messwerte fehlen"]
+                        for profile in gpu_profiles:
                             reusable = cached_text.get(profile, 0)
                             targets = (
                                 ollama_cards(cards, reusable)

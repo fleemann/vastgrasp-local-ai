@@ -4,7 +4,7 @@ Mit diesem Paket kannst du Kursentwürfe erstellen und deinen Rechner für Text-
 
 ## Installation
 
-Unter Linux x86-64 öffnest du den [VastGrasp-Installer](https://vastgrasp.com/downloads/VastGrasp.flatpakref) mit einer Flatpak-fähigen Softwareverwaltung und bestätigst die Installation. Den Client findest du im Anwendungsmenü unter **VastGrasp Lokale KI**. Flatpak installiert die GNOME-Laufzeit für das Gerätefenster. Zum Rechnen muss [Ollama](https://ollama.com/download) auf demselben Rechner laufen. Die Browserkopplung öffnet kurzzeitig einen zufälligen Port auf 127.0.0.1. Für den Lastschutz liest die App GPU-Messwerte und die Linux-cgroup-Grenzen.
+Unter Linux x86-64 öffnest du den [VastGrasp-Installer](https://vastgrasp.com/downloads/VastGrasp.flatpakref) mit einer Flatpak-fähigen Softwareverwaltung und bestätigst die Installation. Den Client findest du im Anwendungsmenü unter **VastGrasp Lokale KI**. Flatpak installiert die GNOME-Laufzeit für das Gerätefenster. CPU-Szenen laufen mit dem mitgelieferten Software-Encoder. Textaufträge brauchen zusätzlich [Ollama](https://ollama.com/download) auf demselben Rechner. Die Browserkopplung öffnet kurzzeitig einen zufälligen Port auf 127.0.0.1. Für den Lastschutz liest die App GPU-Messwerte und die Linux-cgroup-Grenzen.
 
 Alternativ kannst du den gleichen signierten Installer aus dem Terminal starten:
 
@@ -15,7 +15,7 @@ flatpak run com.vastgrasp.LocalAI
 
 Öffne **VastGrasp Lokale KI**. Der Standardbrowser öffnet die Geräteanmeldung auf vastgrasp.com. Melde dich dort an und bestätige die Kopplung. Das Gerätefenster zeigt anschließend **Verbunden**. Die Kopplung funktioniert auch auf einem Rechner ohne Modelle. Beim Wiederöffnen verwendet die App den gespeicherten Geräteschlüssel und übernimmt im Verdienstmodus eigene und freigegebene Aufträge. Mit **Pause**, **Fortsetzen** und **Beenden** steuerst du die Arbeit.
 
-Unter **Modellhilfe** findest du die Ollama-Installation und die Anleitung für Bild- und Videomodelle. Wenn Ollama läuft, kannst du dort den Download von **qwen2.5:7b** ausdrücklich bestätigen (rund 5 GB). Während des Downloads bleibt das Fenster bedienbar. Modelle und Resultate liegen beim jeweiligen lokalen Dienst. Das Gerätefenster prüft wiederkehrend, welche Profile einsatzbereit sind.
+Unter **Modellhilfe** findest du die Ollama-Installation und die Anleitung für Bild- und Videomodelle. Wenn Ollama läuft, kannst du dort den Download von **qwen2.5:7b** ausdrücklich bestätigen (rund 5 GB). Vor dem Download prüft der Client GPU- und RAM-Reserven und 8 GiB freien Platz im tatsächlichen Ollama-Modellordner. Sind die Messwerte im Sandbox- oder Dienstkontext unzugänglich, wird der Download gesperrt. Mit `--check-text-model` kannst du denselben Vorcheck im Terminal ausführen. Modelle und Resultate liegen beim jeweiligen lokalen Dienst. Das Gerätefenster prüft wiederkehrend, welche Profile einsatzbereit sind.
 
 Der Browser verwendet einen kurzlebigen Einmalcode mit PKCE. Die App speichert ausschließlich Gerätekennung und Geräteschlüssel in ihrem privaten Datenverzeichnis (0700, Gerätedatei 0600). Beim Flatpak liegt es unter `~/.var/app/com.vastgrasp.LocalAI/data/vastgrasp-device/`. Pilot und Staging verwenden separate Schlüssel. Unter „Meine Geräte“ kannst du den Zugriff widerrufen. Beim nächsten bestätigten HTTP 401 verwirft die App den widerrufenen Schlüssel und bietet **Erneut koppeln** an. Netzwerk- und Dienstausfälle übersteht die bestehende Kopplung. Deinstalliere die App über die Softwareverwaltung.
 
@@ -27,11 +27,12 @@ Für Windows ist ein MSI für x64 vorbereitet. Für macOS ist der Paketbau vorbe
 
 Der Paketstand aus diesem Checkout enthält die unten aufgeführten Profile. Der Client prüft die lokalen Dienste vor jeder Abfrage. `vastgrasp --check` im Ubuntu-Paket und `python3 setup.py --check` im Quellpaket geben die verfügbaren Compute- und Entwurfsprofile als JSON aus. Die Prüfung braucht keinen Geräteschlüssel.
 
-Wenn du deine NVIDIA-GPU für V1-Textaufträge einsetzen möchtest, führe auf dem gekoppelten Rechner einmal `ollama run qwen2.5:7b "Antworte nur mit OK."` und danach `ollama ps` aus. Die Spalte **PROCESSOR** zeigt den tatsächlich verwendeten GPU-Anteil. Bei `100% CPU` prüfe die unterstützte Treiberversion und bei Docker die GPU-Freigabe des Ollama-Containers. [Ollama-Hardwareunterstützung](https://docs.ollama.com/gpu) · [Ollama in Docker](https://docs.ollama.com/docker)
+Wenn du deine NVIDIA-GPU für V1-Textaufträge einsetzen möchtest, installiere das Modell über den geprüften Download. Führe danach auf dem gekoppelten Rechner `ollama run qwen2.5:7b "Antworte nur mit OK."` und danach `ollama ps` aus. Die Spalte **PROCESSOR** zeigt den tatsächlich verwendeten GPU-Anteil. Bei `100% CPU` prüfe die unterstützte Treiberversion und bei Docker die GPU-Freigabe des Ollama-Containers. [Ollama-Hardwareunterstützung](https://docs.ollama.com/gpu) · [Ollama in Docker](https://docs.ollama.com/docker)
 
 | Profil | Lokaler Dienst | Bereitzustellende Modelle |
 |---|---|---|
-| `ollama_text_v1` und Kursentwürfe | Ollama auf Port 11434 | `ollama pull qwen2.5:7b` |
+| `cpu_scene_v1` | Linux, FFmpeg mit libx264 | Kein Modell. Eine PNG-Vorlage ergibt bis zu 180 stumme H.264-Frames. |
+| `ollama_text_v1` und Kursentwürfe | Ollama auf Port 11434 | `vastgrasp --install-text-model` |
 | `ollama_text_v2` | Ollama ab 0.12.6 auf Port 11434 | Lokal installiertes Modell mit serverseitiger Digest-Freigabe für Flash oder Pro |
 | `flux_image_v1` | ComfyUI auf Port 8188 | `diffusion_models/flux-2-klein-4b-fp8.safetensors`, `text_encoders/qwen_3_4b.safetensors`, `vae/flux2-vae.safetensors` |
 | `ltx_video_v1` | ComfyUI auf Port 8188 | `diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors`, `text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors`, `vae/ltx-2.5-video-vae-bf16.safetensors`, `vae/ltx-2.5-audio-vae-bf16.safetensors`, `latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors` |

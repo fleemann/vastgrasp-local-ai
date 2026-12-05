@@ -12,6 +12,7 @@ from http.client import IncompleteRead
 from urllib import error
 
 import compute_device
+import cpu_scene
 from compute_profiles import MODEL, OUTPUTS, TEXT, TEXT2, discover_models, ready_profiles, tutor_selection
 from device_http import PILOT, STAGING, check_origin, exchange
 
@@ -188,7 +189,10 @@ def earn(environment, once=False, own=False, *, token_file=None, local_api=None,
         processed = False
         try:
             models = discover_models(origin, token) if TEXT2 in selected else None
-            ready = ready_profiles(models)
+            if selected == {cpu_scene.PROFILE}:
+                ready = [cpu_scene.PROFILE] if cpu_scene.available() else []
+            else:
+                ready = ready_profiles(models)
             drafts = TEXT in ready and PROFILE in selected
             compute = [p for p in ready if p in selected]
             if not drafts and not compute and once:

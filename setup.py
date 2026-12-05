@@ -6,7 +6,8 @@ import subprocess
 import sys
 from urllib import error, request
 
-from compute_profiles import OUTPUTS, TEXT, TEXT2, ready_profiles
+from compute_profiles import OUTPUTS, TEXT, TEXT2, FLUX, LTX, ready_profiles
+import cpu_scene
 from device_http import NoRedirect, local_origin
 from draft_device import OWN_PROFILE, PROFILE, earn
 
@@ -38,6 +39,8 @@ def add_work_options(parser):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--own", action="store_true", help="Aufträge ausschließlich für das eigene Konto berechnen")
     mode.add_argument("--earn", action="store_true", help="Eigene und freigegebene Aufträge übernehmen")
+    mode.add_argument("--check-text-model", action="store_true", help="Ressourcen für den optionalen Modelldownload prüfen")
+    mode.add_argument("--install-text-model", action="store_true", help="Das geprüfte lokale V1-Textmodell herunterladen")
     parser.add_argument("--staging", action="store_true", help="Mit der VastGrasp-Testplattform koppeln")
     parser.add_argument("--once", action="store_true", help="Einmal nach einem Auftrag sehen")
     parser.add_argument("--check", action="store_true", help="Installierte Profile als JSON ausgeben")
@@ -70,18 +73,25 @@ def main():
     add_work_options(parser)
     args = parser.parse_args()
     validate_options(parser, args)
+    if args.check_text_model or args.install_text_model:
+        from device_models import text_model
+        try:
+            print(text_model(install=args.install_text_model))
+        except RuntimeError as exc:
+            sys.exit(str(exc))
+        return
     if args.check:
         return report_profiles()
     work = args.earn or args.own
     services = args.service
     if work and not services:
         desired = []
-        if not args.profile or set(args.profile).intersection((TEXT, TEXT2, PROFILE)):
+        if (not args.profile and not cpu_scene.available()) or set(args.profile or ()).intersection((TEXT, TEXT2, PROFILE)):
             desired.append("ollama")
-        if args.profile and any(p not in (TEXT, TEXT2, PROFILE) for p in args.profile):
+        if set(args.profile or ()).intersection((FLUX, LTX)):
             desired.append("comfyui")
         services = desired
-    services = list(dict.fromkeys(services or SERVICES))
+    services = list(dict.fromkeys(SERVICES if services is None else services))
     pending = [service for service in services if not available(service)]
     if pending:
         compose = ["docker", "compose", "-f", "compose.yaml"]

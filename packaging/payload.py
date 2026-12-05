@@ -5,8 +5,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ("setup.py", "draft_device.py", "compute_device.py", "compute_graphs.py",
-         "compute_profiles.py", "device_http.py", "device_link.py", "device_resources.py",
-         "device_desktop.py", "device_supervisor.py", "packaging/device.py")
+         "compute_profiles.py", "cpu_scene.py", "device_http.py", "device_link.py", "device_resources.py",
+         "device_models.py", "device_desktop.py", "device_supervisor.py", "packaging/device.py")
 
 
 def stage(destination):

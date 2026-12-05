@@ -13,6 +13,13 @@ def main():
     add_work_options(parser)
     args = parser.parse_args()
     validate_options(parser, args, desktop=sys.platform.startswith("linux"))
+    if args.check_text_model or args.install_text_model:
+        from device_models import text_model
+        try:
+            print(text_model(install=args.install_text_model))
+        except RuntimeError as exc:
+            sys.exit(str(exc))
+        return
     if args.check:
         return report_profiles()
     if args.own or args.earn:

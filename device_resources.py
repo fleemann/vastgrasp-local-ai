@@ -2,6 +2,10 @@
 import ctypes as C
 from dataclasses import dataclass
 import math
+import os
+import shutil
+import sys
+import tempfile
 from pathlib import Path
 import time
 
@@ -51,6 +55,21 @@ def host_memory_cpu(counters=None):
             break
         group = group.parent
     return headroom, cpu, ram
+
+
+def cpu_scene_allowed(host, active=False):
+    available, cpu, memory = host
+    return (all(math.isfinite(x) and x >= 0 for x in host)
+            and available >= (1 if active else 2)*GIB
+            and cpu < (25 if active else 10) and memory < (5 if active else 1))
+
+
+def cpu_scene_admitted(active=False, host=None):
+    try:
+        return (sys.platform.startswith("linux") and cpu_scene_allowed(host if host is not None else host_memory_cpu(), active)
+                and shutil.disk_usage(tempfile.gettempdir()).free >= 64*1024**2)
+    except (OSError, ValueError, KeyError, StopIteration):
+        return False
 
 
 class Memory(C.Structure):

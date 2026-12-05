@@ -173,6 +173,28 @@ class Protection(unittest.TestCase):
         self.assertGreaterEqual(guard.foreign_load(dataclasses.replace(g,loads={100:60}),99),60)
         self.assertEqual(guard.foreign_load(g,101),98)
 
+    def test_cpu_permit_survives_unavailable_gpu(self):
+        controls = ui.Controls()
+        shifts = []
+        clock = [0]
+        def wait(_):
+            clock[0] += 1
+            if clock[0] == 14:
+                controls.end()
+        def start(origin, token, profiles, models):
+            shifts.append(profiles)
+            controls.end()
+        controls.wait = wait
+        cpu = supervisor.cpu_scene.PROFILE
+        with (patch.object(supervisor.time, "monotonic", side_effect=lambda: clock[0]),
+              patch.object(supervisor, "inventory", return_value=([cpu, supervisor.TEXT], [], {}, [])),
+              patch.object(supervisor, "discover_models", return_value={}),
+              patch.object(supervisor, "Nvidia", side_effect=OSError),
+              patch.object(supervisor, "host_memory_cpu", return_value=(2*guard.GIB, 0, 0)),
+              patch.object(supervisor, "Worker", side_effect=start)):
+            supervisor.automatic("staging", ID["device_token"], controls, lambda *_: None)
+        self.assertEqual(shifts, [[cpu]])
+
     def test_pressure_stops_active_job_and_missing_measurements_hold(self):
         controls = ui.Controls()
         statuses = []
@@ -323,6 +345,38 @@ class Protection(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY"), "requires a graphical session")
 class Window(unittest.TestCase):
+    def test_model_help_click_checks_resources_before_pull(self):
+        import device_models
+        from gi import require_version
+        require_version("Gtk", "4.0")
+        from gi.repository import GLib, Gtk
+        messages = []
+        def session(_, controls, show):
+            def inspect():
+                win = next(w for w in Gtk.Window.list_toplevels() if w.get_title().endswith("Staging"))
+                actions = win.get_child().get_last_child()
+                actions.get_last_child().get_prev_sibling().emit("clicked")
+                help_window = next(w for w in Gtk.Window.list_toplevels() if w.get_title()=="Modelle einrichten")
+                note = help_window.get_child().get_first_child()
+                note.get_next_sibling().emit("clicked")
+                def finished():
+                    if "8 GiB" not in note.get_text():
+                        return True
+                    messages.append(note.get_text())
+                    help_window.close()
+                    actions.get_last_child().emit("clicked")
+                    return False
+                GLib.timeout_add(20, finished)
+                GLib.timeout_add_seconds(5, lambda: (actions.get_last_child().emit("clicked"), False)[1] if not messages else False)
+                return False
+            GLib.idle_add(inspect)
+        with (patch.object(ui, "session", side_effect=session),
+              patch.object(device_models, "exchange", return_value={"models": []}) as backend,
+              patch.object(device_models, "host_memory_cpu", return_value=(2*guard.GIB, 0, 0))):
+            ui.desktop("staging")
+        self.assertEqual(messages, ["Der Modelldownload benötigt 8 GiB verfügbaren RAM."])
+        backend.assert_called_once_with(device_models.OLLAMA+"/tags", timeout=3)
+
     def test_graphical_controls(self):
         from gi import require_version
         require_version("Gtk","4.0")

@@ -1,8 +1,7 @@
 """Linux graphical launcher for browser pairing and supervised earning."""
 import os
 import threading
-from compute_profiles import OLLAMA, MODEL
-from device_http import exchange
+from device_models import text_model
 
 from device_link import Store, pair, open_browser
 from device_supervisor import automatic
@@ -125,7 +124,7 @@ def desktop(environment):
         for side in ("top", "bottom", "start", "end"):
             getattr(panel, "set_margin_"+side)(18)
         help_window.set_child(panel)
-        note = Gtk.Label(label="Für Textaufträge braucht dieser Rechner Ollama und qwen2.5:7b. "
+        note = Gtk.Label(label="CPU-Szenen funktionieren ohne Modell. Für V1-Textaufträge braucht dieser Rechner Ollama und qwen2.5:7b. "
                          "Der optionale Download belegt rund 5 GB im Modellordner von Ollama.",
                          wrap=True, max_width_chars=48, xalign=0)
         panel.append(note)
@@ -139,16 +138,13 @@ def desktop(environment):
                 return
             downloading.set()
             download_button.set_sensitive(False)
-            note.set_text("Ollama wird geprüft. Der Download läuft auf diesem Rechner.")
+            note.set_text("GPU, RAM und der freie Platz im Ollama-Modellordner werden geprüft.")
             def pull():
                 try:
-                    available = exchange(OLLAMA+"/tags", timeout=3)["models"]
-                    if not any(m.get("name")==MODEL for m in available):
-                        reply = exchange(OLLAMA+"/pull", {"model": MODEL, "stream": False}, timeout=3600)
-                        if reply.get("status") != "success":
-                            raise ValueError("Modellinstallation")
-                    message = "Das Textmodell ist installiert. Das Gerätefenster erkennt es automatisch."
-                except (OSError, ValueError, KeyError, TypeError):
+                    message = text_model(install=True)
+                except RuntimeError as exc:
+                    message = str(exc)
+                except (OSError, ValueError, TypeError):
                     message = "Ollama konnte den Download nicht bestätigen. Prüfe Dienst und freien Speicher."
                 downloading.clear()
                 def done():
