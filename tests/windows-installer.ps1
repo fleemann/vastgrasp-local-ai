@@ -1,0 +1,30 @@
+$ErrorActionPreference = 'Stop'
+if (Test-Path (Join-Path $env:ProgramFiles 'VastGrasp Lokale KI')) { throw 'Use a fresh Windows test machine.' }
+$work = Join-Path ([IO.Path]::GetTempPath()) ('vastgrasp-' + [Guid]::NewGuid())
+New-Item -ItemType Directory $work | Out-Null
+$zip = Join-Path $work 'python.zip'
+Invoke-WebRequest 'https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip' -OutFile $zip
+python -m pip download --disable-pip-version-check --no-deps --only-binary=:all: --dest $work --platform win_amd64 imageio-ffmpeg==0.6.0
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+if (-not (Get-Command ffprobe -ErrorAction SilentlyContinue)) {
+  choco install ffmpeg -y --no-progress
+  if ($LASTEXITCODE) { exit $LASTEXITCODE }
+}
+$msi = Join-Path $work 'VastGrasp-x64.msi'
+python packaging/windows/build.py $zip $msi
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+$install = Start-Process msiexec -Wait -PassThru -ArgumentList "/i `"$msi`" /qn /norestart"
+if ($install.ExitCode -notin 0,3010) { throw "MSI installation failed: $($install.ExitCode)" }
+try {
+  $client = Join-Path $env:ProgramFiles 'VastGrasp Lokale KI'
+  $python = Join-Path $client 'runtime/python.exe'
+  python tests/native_acceptance.py --python $python --entry (Join-Path $client 'device.py')
+  if ($LASTEXITCODE) { exit $LASTEXITCODE }
+  & $python -I tests/native_pairing.py $client
+  if ($LASTEXITCODE) { exit $LASTEXITCODE }
+  & $python -I tests/test_windows_cpu.py -v
+  if ($LASTEXITCODE) { exit $LASTEXITCODE }
+} finally {
+  $remove = Start-Process msiexec -Wait -PassThru -ArgumentList "/x `"$msi`" /qn /norestart"
+  if ($remove.ExitCode -notin 0,3010) { throw "MSI removal failed: $($remove.ExitCode)" }
+}
