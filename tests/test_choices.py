@@ -69,12 +69,20 @@ class Switches(unittest.TestCase):
             with self.assertRaises(ValueError):
                 choices.set_item(bad, True)
 
-    def test_window_leaves_out_what_the_hardware_cannot_run(self):
+    def test_window_sets_apart_what_the_hardware_cannot_run(self):
         G = setup.GIB
-        ids = lambda vram: [(g["id"], [i["id"] for i in g["items"]]) for g in window.catalog(Choices(), vram, {}, {}, 1)[0]]
-        self.assertEqual(ids(None), [("cpu", [])])
+        groups = lambda vram: window.catalog(Choices(), vram, {}, {}, 1)[0]
+        ids = lambda vram: [(g["id"], [i["id"] for i in g["items"]]) for g in groups(vram) if g["switch"]]
+        self.assertEqual([g["id"] for g in groups(None)], ["cpu"])  # Hardware not read yet.
         self.assertEqual(ids(0), [("cpu", [])])
         self.assertEqual(ids(4 * G), [("cpu", [])])
+        # Text models and workflows are always listed. What does not fit has no switch and names what it needs.
+        beyond = lambda vram: [(g["id"], [(i["id"], i["need"]) for i in g["more"]]) for g in groups(vram)[1:]]
+        self.assertEqual(beyond(0), [("ollama", [("qwen2.5-7b", "Braucht eine NVIDIA-Grafikkarte.")]),
+                                     ("comfy", [(i, "Braucht eine NVIDIA-Grafikkarte.") for i in ("flux2-klein-4b", "ltx-2.5")])])
+        self.assertEqual(beyond(4 * G)[0][1], [("qwen2.5-7b", "Braucht 8 GiB Grafikspeicher. Dieser Rechner hat 4 GiB.")])
+        self.assertEqual(beyond(12 * G)[-1], ("comfy", [("ltx-2.5", "Braucht 23 GiB Grafikspeicher. Dieser Rechner hat 12 GiB.")]))
+        self.assertFalse(any("on" in i for g in groups(4 * G) for i in g["more"]))
         self.assertEqual(ids(8 * G), [("cpu", []), ("gpu", []), ("ollama", ["qwen2.5-7b"])])
         self.assertEqual(ids(12 * G), [("cpu", []), ("gpu", []), ("ollama", ["qwen2.5-7b"]), ("comfy", ["flux2-klein-4b"])])
         self.assertEqual(ids(24 * G)[-1], ("comfy", ["flux2-klein-4b", "ltx-2.5"]))

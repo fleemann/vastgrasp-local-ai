@@ -119,6 +119,39 @@ Die vollständigen Revisionen und Prüfsummen stehen in `device_media.ARTIFACTS`
 
 **FLUX-Quellen ohne Anmeldung.** Alle drei Adressen aus `device_media.ARTIFACTS` antworten ohne Zugangsdaten mit HTTP 206 auf eine `Range`-Anfrage, die gemeldete Gesamtgröße stimmt mit dem Manifest überein. Die LTX-Adresse antwortet mit 401.
 
+## Rückmeldung von Claude zu 1.9.0
+
+Rückmeldung des Besitzers zu 1.8.0 (05.12.2026): Auf dem Testrechner (4 GiB Grafikspeicher) fehlt das Menü für Ollama und ComfyUI ganz. Offen war außerdem, ob das Fenster der Systemsprache folgt, und ob Ollama und ComfyUI mit wenig Grafikspeicher nicht schneller liefen als nur auf der CPU.
+
+### Was 1.9.0 ändert
+
+- **Menü für Textmodelle und Workflows ist immer da (`browser_desktop.catalog`).** Sobald die Hardware gelesen ist, zeigt das Fenster die Gruppen „Textmodelle · Ollama“ und „Bild und Video · ComfyUI“ auf jedem Rechner. Was der Rechner ausführen kann, hat einen eigenen Schalter (wie in 1.8.0). Was nicht passt, steht darunter in der aufklappbaren Liste „Nicht für diesen Rechner“, ohne Schalter und mit dem Grund, zum Beispiel „Braucht 8 GiB Grafikspeicher. Dieser Rechner hat 4 GiB.“ oder „Braucht eine NVIDIA-Grafikkarte.“. Passt nichts, ist die Liste von Anfang an aufgeklappt. Ein Gruppenschalter erscheint nur, wenn es etwas zu schalten gibt (`switch` im Zustand). Die Steuerung nimmt für Einträge ohne Schalter weiterhin nichts an.
+- **Sprache folgt dem System (`device_text.py`).** Deutsch, wenn die Windows-Anzeigesprache Deutsch ist (jede Region), sonst Englisch. Unter Linux und macOS entscheidet die Locale. `VG_LANGUAGE=de|en` erzwingt eine Sprache für Tests und Support. Der Client schreibt intern weiter deutsch; übersetzt wird erst an der Grenze zum Fenster (`localized` im Zustand, Worttabelle `UI` für die Seite). Die Programmlogik hängt nicht mehr an deutschen Texten: Der Zustand trägt dafür `connected` und `revoking`.
+- **Neue Texte brauchen einen Eintrag in `device_text.py`.** `tests/test_text.py` liest die Statusaufrufe (`show`, `report`, `note`, `reason`, `why`) aus dem Quelltext und schlägt fehl, wenn ein Text keine englische Fassung hat.
+
+### Wenig Grafikspeicher (Frage des Besitzers)
+
+Ja: Ollama lagert von sich aus so viele Schichten auf die Grafikkarte aus, wie hineinpassen, und rechnet den Rest auf der CPU. ComfyUI hat dafür `--lowvram`. Beides ist schneller als reine CPU. Der Client lässt es heute aus drei Gründen nicht zu:
+
+1. `device_resources.START_VRAM` verlangt für Text 8 GiB, für FLUX 10 GiB, für LTX 22,25 GiB freien Grafikspeicher. Darunter wird nichts eingerichtet und nichts angeboten.
+2. `device_models.reserves` verlangt für Download und Probelauf 8 GiB verfügbaren RAM. Der Testrechner hat 15,7 GiB, davon im Alltag rund 5 GiB frei.
+3. Aufträge nach `ollama_text_v2` laufen mit `num_thread=2`, damit der Rechner bedienbar bleibt. Mit Teil-Auslagerung trägt die CPU den Rest des Modells; mit zwei Threads wird das sehr langsam.
+
+Eine Stufe „wenig Grafikspeicher“ ist deshalb eine Entscheidung für Plattform und Client zusammen: Die Plattform muss wissen, dass dieses Gerät langsam ist (Zeitlimits, Zuteilung), und der Client braucht dafür eigene Reserven. Messwerte vom Testrechner (`qwen2.5:7b`, 4 GiB) stehen unter „Nachweise“, sobald der Download durch ist.
+
+### Nachweise
+
+- Windows, entpacktes Paket 1.9.0: `--check`, `test_windows_cpu` 8/8, `native_pairing`, `test_native_desktop` 4/4, `test_setup` 16/16, `test_disconnect` 6/6, `test_media` 5/5, `test_choices` 11/11, `test_text` 4/4, `native_acceptance` bestanden.
+- WSL: `test_text`, `test_choices`, `test_native_desktop` bestanden. Gesamtlauf wie zuvor mit den zwei bekannten Gtk-Fehlern und dem `start.sh`-Zeilenenden-Fehler dieses Windows-Checkouts.
+- Fenster aus dem Arbeitsstand in Edge gerendert und als Bild geprüft: Deutsch und Englisch mit 4 GiB, Englisch mit simulierten 24 GiB.
+
+### Offen
+
+- Der Installer selbst (Produktname „VastGrasp Lokale KI“, Startmenüeintrag, MSI-Sprache 1031) ist nur deutsch.
+- Das Linux-Fenster (Gtk) ist weder übersetzt noch hat es den Katalog.
+- Die Auswahl bei ComfyUI ist die Auswahl der Workflows; jeder Workflow bringt seine festen Modelldateien mit. Eine freie Modellwahl je Workflow gibt es nicht, weil Graph und Dateien zusammen abgenommen werden.
+- Weitere Ollama-Modelle erscheinen erst, wenn die Plattform sie über `/v1/device/text-models` freigibt (liefert auf Staging und Pilot noch 404) oder ein neuer Installer sie in `device_catalog.ENTRIES` mitbringt.
+
 ## Rückmeldung von Claude zu 1.8.0
 
 Rückmeldung des Besitzers zu 1.7.0 (05.12.2026): Ein Browser-Tab ist kein GUI, Kästchen statt Schalter, nicht Vorhandenes wird nicht ausgeblendet, keine Auswahl von Workflows und Modellen, kein Hinweis auf Neues. Dazu der Auftrag: Weitere Modelle und Workflows sollen sich nachinstallieren lassen, später auch über vastgrasp.com, und lokal muss das so sicher sein, dass ein Angriff auf die Plattform nicht zu Programmausführung auf allen Rechnern führt.

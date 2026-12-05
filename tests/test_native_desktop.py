@@ -146,6 +146,7 @@ class NativeDesktop(unittest.TestCase):
                 self.assertEqual(fake.values["Paused"], 0)
                 # Switches: on at first, stored per user, bad input refused. The first start knows the whole catalog.
                 self.assertEqual((status["groups"][0]["id"], status["groups"][0]["on"], status["news"]), ("cpu", True, []))
+                self.assertEqual((type(status["connected"]), status["revoking"]), (bool, False))
                 self.assertEqual(fake.values["CatalogSeen"], dashboard.REVISION)
                 self.assertFalse(submit("allow", name="cpu", on=False)["groups"][0]["on"])
                 self.assertEqual(fake.values["AllowCpu"], 0)

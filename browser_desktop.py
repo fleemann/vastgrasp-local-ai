@@ -1,6 +1,7 @@
 """Device window for the Windows and macOS installers: an app window on Windows, a browser tab elsewhere."""
 import hmac
 import json
+import math
 import secrets
 import socket
 import subprocess
@@ -15,6 +16,8 @@ from device_catalog import BY_ID, ENTRIES, REVISION, blocked, fits
 from device_choices import CPU, GPU, OLLAMA, COMFY, NAMES, Choices
 from device_desktop import Controls, session
 from device_link import SITES, open_browser
+from device_resources import START_VRAM
+from device_text import UI, language, localized
 
 # Windows keeps the worker running without its browser tab. Other systems stop with the tab.
 startup = None
@@ -52,6 +55,11 @@ button:focus-visible,.switch input:focus-visible+i{outline:2px solid var(--brand
 .items.off{opacity:.5}.tag{display:inline-block;margin-left:.45rem;padding:.05rem .5rem;border-radius:99px;font-size:.72rem;font-weight:650;vertical-align:.1rem}
 .tag.new{background:var(--brand);color:#fff}.tag.ok{background:var(--tint);color:var(--brand)}.tag.todo{background:var(--warn-tint);color:var(--warn)}
 .parts{margin-top:.3rem;font-size:.78rem;color:var(--soft);overflow-wrap:anywhere}
+.kind{margin-left:.5rem;font-size:.72rem;font-weight:650;letter-spacing:.04em;color:var(--soft);text-transform:uppercase}
+details{margin:0 0 .7rem}summary{cursor:pointer;padding:.35rem .1rem;font-size:.88rem;font-weight:600;color:var(--soft);list-style:none}
+summary::-webkit-details-marker{display:none}summary::before{content:"";display:inline-block;margin:0 .55rem .1rem .15rem;width:.4rem;height:.4rem;border:solid var(--soft);border-width:0 .12rem .12rem 0;transform:rotate(-45deg);transition:transform .15s}
+details[open] summary::before{transform:rotate(45deg)}details .items{margin:.3rem 0 0;background:none;border:1px dashed #cfd9d4}
+details .row h3,details .row p{color:var(--soft)}.need{margin-top:.3rem;font-size:.82rem;font-weight:600;color:var(--warn)}
 .switch{position:relative;flex:none;width:2.75rem;height:1.55rem;cursor:pointer}.switch input{position:absolute;inset:0;margin:0;opacity:0;cursor:pointer}
 .switch i{position:absolute;inset:0;border-radius:99px;background:#c3cec9;transition:background .15s}
 .switch i::after{content:"";position:absolute;top:.2rem;left:.2rem;width:1.15rem;height:1.15rem;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0003;transition:transform .15s}
@@ -76,6 +84,12 @@ footer{margin:.4rem .5rem 0;font-size:.82rem;color:var(--soft)}
 const key=location.hash.slice(1)||sessionStorage.getItem("device-control");
 history.replaceState(null,"",location.pathname);
 if(key) sessionStorage.setItem("device-control",key);
+const T=WORDS,t=s=>T[s]||s;
+if(Object.keys(T).length){
+ document.title=t(document.title);document.documentElement.lang="en";
+ const walk=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+ for(let node;node=walk.nextNode();)if(node.parentNode.nodeName!=="SCRIPT"&&T[node.nodeValue.trim()])node.nodeValue=T[node.nodeValue.trim()];
+}
 const find=id=>document.getElementById(id);
 const make=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
 function toggle(on,disabled,change){
@@ -88,27 +102,43 @@ function row(title,text,control,tags){
  for(const [cls,name] of tags||[])head.append(make("span","tag "+cls,name));
  body.append(head,make("p","",text));line.append(body);if(control)line.append(control);return line;
 }
+const KINDS={ollama:"Ollama",comfy:"ComfyUI"},open=new Map();
 let drawn="";
 function groups(list){
  const now=JSON.stringify(list);if(now===drawn)return;drawn=now;
  const box=find("groups");box.replaceChildren();
  for(const group of list){
   const part=make("div","group");
-  part.append(row(group.label,group.note,toggle(group.on,false,on=>refresh("allow",{name:group.id,on}))));
+  const head=row(group.label,group.note,group.switch?toggle(group.on,false,on=>refresh("allow",{name:group.id,on})):null);
+  if(KINDS[group.id])head.querySelector("h3").append(make("span","kind",KINDS[group.id]));
+  part.append(head);
   if(group.items.length){
    const items=make("div","items"+(group.on?"":" off"));
    for(const item of group.items){
     const tags=[];
-    if(item.fresh)tags.push(["new","Neu"]);
-    if(item.state==="ready")tags.push(["ok","Installiert"]);
-    if(item.state==="loading")tags.push(["todo","Wird eingerichtet"]);
-    if(item.state==="soon")tags.push(["todo","Folgt"]);
+    if(item.fresh)tags.push(["new",t("Neu")]);
+    if(item.state==="ready")tags.push(["ok",t("Installiert")]);
+    if(item.state==="loading")tags.push(["todo",t("Wird eingerichtet")]);
+    if(item.state==="soon")tags.push(["todo",t("Folgt")]);
     const line=row(item.title,[item.text,item.size].filter(Boolean).join(" · "),
      item.state==="soon"?null:toggle(item.on,!group.on,on=>refresh("item",{id:item.id,on})),tags);
-    if(item.parts.length)line.firstChild.append(make("div","parts","Modelle: "+item.parts.join(", ")));
+    if(item.parts.length)line.firstChild.append(make("div","parts",t("Dateien")+": "+item.parts.join(", ")));
     items.append(line);
    }
    part.append(items);
+  }
+  if(group.more.length){
+   const fold=make("details"),items=make("div","items");
+   fold.open=open.has(group.id)?open.get(group.id):!group.items.length;
+   fold.ontoggle=()=>open.set(group.id,fold.open);
+   fold.append(make("summary","",t("Nicht für diesen Rechner")+" ("+group.more.length+")"));
+   for(const item of group.more){
+    const line=row(item.title,[item.text,item.size].filter(Boolean).join(" · "),null,item.fresh?[["new",t("Neu")]]:[]);
+    if(item.parts.length)line.firstChild.append(make("div","parts",t("Dateien")+": "+item.parts.join(", ")));
+    line.firstChild.append(make("div","need",item.need));
+    items.append(line);
+   }
+   fold.append(items);part.append(fold);
   }
   box.append(part);
  }
@@ -120,16 +150,16 @@ async function request(action,extra){
  if(!r.ok)throw Error();
  const data=await r.json();
  if(turn!==pending)return !data.stopped;
- const connected=data.link.startsWith("Verbunden");
+ const connected=data.connected;
  const pill=find("pill");
- pill.textContent=data.stopped?"Beendet":data.paused?"Pausiert":connected?"Verbunden":data.paired?"Gekoppelt":"Nicht verbunden";
+ pill.textContent=t(data.stopped?"Beendet":data.paused?"Pausiert":connected?"Verbunden":data.paired?"Gekoppelt":"Nicht verbunden");
  pill.className="pill"+(data.stopped?"":data.paused||data.paired&&!connected?" wait":connected?" good":"");
  find("link").textContent=data.link;
  find("status").textContent=data.status;
  find("setup").textContent=data.setup;
  find("retry").hidden=!data.retry;
- find("retry").textContent=data.link.startsWith("Widerruf")?"Widerruf wiederholen":"Verbinden";
- find("forget").hidden=!data.paired||data.link.startsWith("Widerruf");
+ find("retry").textContent=t(data.revoking?"Widerruf wiederholen":"Verbinden");
+ find("forget").hidden=!data.paired||data.revoking;
  find("pause").checked=!data.paused;
  find("pause").disabled=data.stopped||!data.running&&!data.paused;
  find("stop").disabled=data.stopped;
@@ -145,11 +175,11 @@ let timer;
 async function refresh(action,extra){
  clearTimeout(timer);
  try {if(await request(action,extra))timer=setTimeout(()=>refresh("status"),1500);}
- catch {find("status").textContent="Der Client läuft nicht mehr. Öffne VastGrasp Lokale KI erneut.";find("pill").textContent="Beendet";find("pill").className="pill";}
+ catch {find("status").textContent=t("Der Client läuft nicht mehr. Öffne VastGrasp Lokale KI erneut.");find("pill").textContent=t("Beendet");find("pill").className="pill";}
 }
 for (const action of ["retry","stop","seen"])find(action).onclick=()=>refresh(action);
 for (const action of ["pause","autostart"])find(action).onchange=()=>refresh(action);
-find("forget").onclick=()=>{if(confirm("Dieses Gerät trennen? Der Geräteschlüssel wird auf der Plattform widerrufen und von diesem Rechner gelöscht."))refresh("forget");};
+find("forget").onclick=()=>{if(confirm(t("Dieses Gerät trennen? Der Geräteschlüssel wird auf der Plattform widerrufen und von diesem Rechner gelöscht.")))refresh("forget");};
 refresh("status");
 </script></html>"""
 
@@ -182,8 +212,9 @@ ROLES = {"flash": "schnelle Antworten", "pro": "ausführliche Antworten", "owner
 def catalog(choices, vram, installed, offers, seen):
     """Switch groups for the window and the titles of new entries.
 
-    Whatever this computer's hardware cannot run is left out. vram is None until the hardware is read,
-    installed maps Ollama model names to digests, offers maps platform-approved digests to (name, role).
+    Every group lists what this computer can run, each with its own switch. What its hardware cannot run
+    stands apart under "more", without a switch. vram is None until the hardware is read, installed maps
+    Ollama model names to digests, offers maps platform-approved digests to (name, role).
     """
     def item(entry):
         why = blocked(entry)
@@ -192,25 +223,37 @@ def catalog(choices, vram, installed, offers, seen):
                 "parts": list(entry.parts), "on": choices.item(entry.id), "fresh": entry.revision > seen,
                 "state": "soon" if why else "ready" if ready else "loading" if choices.allows(entry.profile) else ""}
 
+    def beyond(entry):
+        need = (f"Braucht {math.ceil(START_VRAM[entry.profile])} GiB Grafikspeicher. Dieser Rechner hat {vram / device_setup.GIB:.0f} GiB."
+                if vram else "Braucht eine NVIDIA-Grafikkarte.")
+        return {"id": entry.id, "title": entry.title, "text": entry.text, "size": f"rund {entry.size / 10**9:.0f} GB",
+                "parts": list(entry.parts), "need": need,
+                "fresh": entry.revision > seen}
+
     def offered(digest, name, role):
         on = choices.item(digest, False)
         return {"id": digest, "title": name, "text": "Von VastGrasp freigegeben für " + ROLES.get(role, role) + ".",
                 "size": "", "parts": [], "on": on, "fresh": not choices.decided(digest),
                 "state": "ready" if digest in installed.values() else "loading" if on and choices.allows(TEXT) else ""}
 
-    shown = [entry for entry in ENTRIES if entry.kind != CPU and vram and fits(entry, vram)]
     groups = [{"id": CPU, "label": "Prozessor", "note": BY_ID["cpu-scenes"].text + " Braucht kein KI-Modell.",
-               "on": choices.on[CPU], "items": []}]
+               "on": choices.on[CPU], "switch": True, "items": [], "more": []}]
+    if vram is None:
+        return groups, []
+    shown = [entry for entry in ENTRIES if entry.kind != CPU and vram and fits(entry, vram)]
     if shown:
-        groups.append({"id": GPU, "label": "Grafikkarte", "on": choices.on[GPU], "items": [],
+        groups.append({"id": GPU, "label": "Grafikkarte", "on": choices.on[GPU], "switch": True, "items": [], "more": [],
                        "note": f"NVIDIA-Karte mit {vram / device_setup.GIB:.0f} GiB. Ohne sie bleiben nur Prozessor-Aufträge."})
     for kind, label, note in ((OLLAMA, "Textmodelle", "Laufen lokal mit Ollama."),
                               (COMFY, "Bild und Video", "Workflows laufen lokal mit ComfyUI.")):
         items = [item(entry) for entry in shown if entry.kind == kind]
         if kind == OLLAMA and items:
             items += [offered(digest, *offer) for digest, offer in offers.items()]
-        if items:
-            groups.append({"id": kind, "label": label, "note": note, "on": choices.on[kind], "items": items})
+        more = [beyond(entry) for entry in ENTRIES if entry.kind == kind and entry not in shown]
+        if not items:
+            note += " Für diesen Rechner ist noch nichts dabei."
+        groups.append({"id": kind, "label": label, "note": note, "on": choices.on[kind], "switch": bool(items),
+                       "items": items, "more": more})
     return groups, [entry["title"] for group in groups for entry in group["items"] if entry["fresh"]]
 
 
@@ -252,6 +295,8 @@ def desktop(environment, background=False):
              "setup": "Hardware wird geprüft.", "paired": False, "note": NOTES[bool(startup)]}
     key = secrets.token_urlsafe(32)
     nonce = secrets.token_urlsafe(24)
+    lang = language()
+    page = PAGE.replace("NONCE", nonce).replace("WORDS", json.dumps({} if lang == "de" else UI)).encode()
     activity = time.monotonic()
     first_contact = threading.Event()
 
@@ -278,7 +323,7 @@ def desktop(environment, background=False):
         def do_GET(self):
             if self.path != "/" or self.headers.get_all("Host") != [host]:
                 return self.reply(404, "text/plain")
-            self.reply(200, "text/html; charset=utf-8", PAGE.replace("NONCE", nonce).encode())
+            self.reply(200, "text/html; charset=utf-8", page)
 
         def do_POST(self):
             nonlocal activity, seen
@@ -340,9 +385,10 @@ def desktop(environment, background=False):
                 controls.changed.set()
             with lock:
                 groups, news = catalog(controls.choices, hardware["vram"], installed, offers, seen)
-                snapshot = dict(state, paused=controls.paused.is_set(), stopped=controls.stop.is_set(),
+                snapshot = dict(localized(dict(state, groups=groups, news=news), lang),
+                                paused=controls.paused.is_set(), stopped=controls.stop.is_set(),
                                 autostart=startup.autostart_enabled() if startup else None,
-                                groups=groups, news=news,
+                                connected=state["link"].startswith("Verbunden"), revoking=state["link"].startswith("Widerruf"),
                                 running=state["link"].startswith(("Verbunden", "Gekoppelt", "Verbindung wird")))
             self.reply(200, "application/json", json.dumps(snapshot).encode())
 
