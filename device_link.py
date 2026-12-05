@@ -185,8 +185,9 @@ def pair(environment, *, launch=open_browser, redeem=exchange, timeout=300, tick
                 except (OSError, ValueError):
                     pass
                 ok = code is not None and time.monotonic() < deadline
-                body = b"Zurueck zur VastGrasp-App." if ok else b"Ungueltiger Aufruf."
-                status = b"200 OK" if ok else b"400 Bad Request"
+                # The pairing tab continues on the website. no-referrer keeps the one-time code out of that request.
+                body = b"Kopplung empfangen. Weiter auf der VastGrasp-Webseite." if ok else b"Ungueltiger Aufruf."
+                status = b"303 See Other\r\nLocation: " + reader.encode("ascii") + b"/" if ok else b"400 Bad Request"
                 try:
                     conn.sendall(b"HTTP/1.0 "+status+b"\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\n"
                                  b"Referrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'\r\n\r\n"+body)

@@ -98,7 +98,7 @@ def encoder_job(stack):
     if not affinity:
         raise OSError("Windows CPU affinity unavailable")
     # PROCESS_TIME | ACTIVE_PROCESS | AFFINITY | PROCESS_MEMORY | KILL_ON_JOB_CLOSE.
-    limits = ExtendedLimits(basic=BasicLimits(process_time=60 * 10**7, flags=0x211C,
+    limits = ExtendedLimits(basic=BasicLimits(process_time=60 * 10**7, flags=0x211A,
                                               active=1, affinity=affinity), process_memory=MEMORY_LIMIT)
     set_limits = api("SetInformationJobObject", W.BOOL, HANDLE, C.c_int, PTR, DWORD)
     checked(set_limits(job, 9, C.byref(limits), C.sizeof(limits)))

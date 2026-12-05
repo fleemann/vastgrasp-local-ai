@@ -115,7 +115,7 @@ class WindowsCPU(unittest.TestCase):
                                       W.DWORD, native.PTR)(proc._job, 9, C.byref(limits), C.sizeof(limits), None))
             if not limits.basic.flags and hasattr(C.WinDLL("ntdll"), "wine_get_version"):
                 self.skipTest("Wine 10 does not report these Job Object limits; requires a Windows kernel")
-            self.assertEqual(limits.basic.flags & 0x211c, 0x211c)
+            self.assertEqual(limits.basic.flags & 0x211e, 0x211a)  # PROCESS_TIME, never JOB_TIME
             self.assertEqual(limits.basic.process_time, 60*10**7)
             self.assertEqual(limits.basic.active, 1)
             self.assertIn(limits.basic.affinity.bit_count(), (1, 2))

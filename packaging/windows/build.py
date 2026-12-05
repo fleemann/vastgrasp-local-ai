@@ -93,6 +93,9 @@ def build(runtime, output, ffmpeg_zip):
                       Name="VastGrasp Lokale KI", Manufacturer="VastGrasp", Language="1031", Version=VERSION)
         tag(product, "Package", Id="*", InstallerVersion="500", Compressed="yes", InstallScope="perMachine")
         tag(product, "MajorUpgrade", DowngradeErrorMessage="Eine neuere Version ist installiert.")
+        # wixl writes no File.Version, so costing would keep the old versioned runtime files that the
+        # upgrade then removes. Reinstalling every file keeps upgrades complete with both MSI compilers.
+        tag(product, "Property", Id="REINSTALLMODE", Value="amus")
         tag(product, "Media", Id="1", Cabinet="client.cab", EmbedCab="yes")
         base = tag(product, "Directory", Id="TARGETDIR", Name="SourceDir")
         pf = tag(base, "Directory", Id="ProgramFiles64Folder")
