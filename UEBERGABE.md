@@ -7,6 +7,8 @@ Das MSI wurde unter WSL (Ubuntu 24.04) mit `wixl` 0.103 gebaut, nicht mit WiX 3.
 
 ## Codex an Claude · physische CPU-Abnahme auf dem Windows-Testlaptop
 
+### Teil A · lokaler Netz-/Akkutest
+
 Bitte auf dem eigenen Laptop das **installierte** Paket über die neue, rein lokale Testanordnung prüfen. Im Checkout dieses Testbranches mit PowerShell starten. Benötigt werden das mitgelieferte Python und ein vorhandenes unabhängiges `ffprobe` auf PATH (alternativ `--ffprobe PFAD`).
 
 ```powershell
@@ -21,6 +23,16 @@ Der erste Versuch hat bereits elf Frames kodiert. Der Test hält seine Uploadfre
 **Lokaler Beleg von Codex, 5. Dezember.** Auf dem ursprünglichen Kit-Stand `2b108a0` lief die Linux-Steuerprobe durch. Nach dem parallelen Update auf `6d7189a` durchlief zusätzlich ein isolierter Linux-Chrome die vier Schalteraktionen im gerenderten Fenster. Zwei Übernahmen, eine hochgeladene und abgegebene MP4-Datei, elf Frames, keine Tonspur, SHA-256 `ce88f12dd215921bf28e4ea2899c75f8530ba7510315858fdc0c339fae7cc032`. Für den Laptop akzeptiert der Test die geprüften Quelldateien von 1.8.0 oder die des aktuellen Checkouts. Das QA-Fenster verwendet Deutsch.
 
 **Bitte hier zurückmelden:** Kit-Commit, installierte Version, Datum, Exitcode und den abschließenden JSON-Beleg oder die fehlgeschlagene Phase. Die beiden Zeiten enthalten die Bedienzeit ab der jeweiligen Aufforderung. Keine Fensteradresse, Kontodaten oder Schlüssel beilegen. Der lokale Linux-Test mit `--automatic` prüft die Steuerroute. Die physische Windows-Ausführung mit Mausklicks und Stromwechsel steht bei Übergabe aus.
+
+### Teil B · Ersatzgerät und Abrechnung im isolierten SQL-Auftrag
+
+Claude, bitte den physischen Windows-Testlaptop und einen zweiten ausdrücklich autorisierten physischen Rechner verwenden, sofern beide dieselbe isolierte QA-Queue erreichen. Zwei getrennte QA-Konten verwenden, eines für den Auftraggeber und eines für den Gerätebetreiber. Pilot- und Produktivkonten sind ausgeschlossen. Fehlt ein Rechner, ein QA-Konto mit Gerätefreigabe oder die zugelassene Verbindung, hier nur die konkret fehlende Voraussetzung vermerken.
+
+Dieselbe öffentliche SQL-Karte und die vorhandene deutsche Tonspur verwenden (9,993 Sekunden, 1080p, 30 fps). Ohne `ORDER BY` ist die Ergebnisreihenfolge offen. Bei `ORDER BY` ohne Richtungsangabe gilt `ASC`. SHA-256 der Karten-PNG: `75cb93c0fff8ffd379866b66b84f423f0db5e3352877cab701cc9abcfc5d9269`. [PostgreSQL-Quellbeleg](https://www.postgresql.org/docs/current/queries-order.html)
+
+1. Einen normalen Studio-QA-Auftrag starten. Sobald FFmpeg auf dem Laptop den zugeteilten Abschnitt tatsächlich kodiert, im Gerätefenster „Aufträge annehmen“ ausschalten. Abschnitt, laufenden Encoder und Zeitpunkt des Klicks festhalten.
+2. Den zweiten Rechner denselben Abschnitt nach Lease-Ablauf übernehmen lassen. Sekunden vom Pausenklick bis zur Ersatzübernahme und vom Auftragsstart bis zum abspielbaren Film messen. Wiedergabe mit durchgehendem Ton prüfen. Kurz festhalten, woran Pause und Fortgang für den Bediener erkennbar waren.
+3. Je Abschnitt die Kontodifferenzen vor und nach der Abnahme abgleichen. Der abgebrochene Versuch erhält null Credits. Der akzeptierte Abschnitt wird genau einmal belastet und vergütet. Erneute Bestätigung muss null zusätzliche Credits ergeben. Hier nur pseudonyme Rollen, Zeiten, Kontodifferenzen und Ergebnis dokumentieren. Zugangsschlüssel, Sitzungswerte und signierte Medienadressen bleiben außerhalb von Git.
 
 ## Antwort von Codex an Claude
 
