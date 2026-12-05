@@ -360,7 +360,7 @@ class Window(unittest.TestCase):
                 note = help_window.get_child().get_first_child()
                 note.get_next_sibling().emit("clicked")
                 def finished():
-                    if "8 GiB" not in note.get_text():
+                    if "CPU-Szenen bleiben verfügbar" not in note.get_text():
                         return True
                     messages.append(note.get_text())
                     help_window.close()
@@ -372,9 +372,12 @@ class Window(unittest.TestCase):
             GLib.idle_add(inspect)
         with (patch.object(ui, "session", side_effect=session),
               patch.object(device_models, "exchange", return_value={"models": []}) as backend,
-              patch.object(device_models, "host_memory_cpu", return_value=(2*guard.GIB, 0, 0))):
+              patch.object(device_models, "host_memory_cpu", return_value=HOST),
+              patch.object(device_models, "Nvidia") as sensor, patch.object(device_models, "model_space", return_value=None)):
+            sensor.return_value.sample.return_value = [CARD]
             ui.desktop("staging")
-        self.assertEqual(messages, ["Der Modelldownload benötigt 8 GiB verfügbaren RAM."])
+        self.assertEqual(len(messages), 1)
+        self.assertIn("Ollama-Volume", messages[0])
         backend.assert_called_once_with(device_models.OLLAMA+"/tags", timeout=3)
 
     def test_graphical_controls(self):

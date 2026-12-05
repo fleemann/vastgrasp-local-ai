@@ -2,19 +2,9 @@
 setlocal
 cd /d "%~dp0"
 where py >nul 2>nul
-if errorlevel 1 goto compose
-py -3 setup.py %*
-goto done
-:compose
-if not "%~1"=="" (
-  echo Fuer Optionen auf diesem Rechner bitte Python 3 installieren.
+if errorlevel 1 (
+  echo Der Geraetecheck braucht Python 3. Alternativ den nativen VastGrasp-Installer verwenden.
   exit /b 2
 )
-docker compose up --detach --build --wait
-:done
-if errorlevel 1 (
-  echo Start fehlgeschlagen. Bitte die Meldung oben pruefen.
-  pause
-  exit /b 1
-)
-echo Lokaler Start abgeschlossen.
+py -3 setup.py %*
+exit /b %errorlevel%

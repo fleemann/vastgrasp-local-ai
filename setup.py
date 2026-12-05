@@ -6,8 +6,7 @@ import subprocess
 import sys
 from urllib import error, request
 
-from compute_profiles import OUTPUTS, TEXT, TEXT2, FLUX, LTX, ready_profiles
-import cpu_scene
+from compute_profiles import OUTPUTS, TEXT, ready_profiles
 from device_http import NoRedirect, local_origin
 from draft_device import OWN_PROFILE, PROFILE, earn
 
@@ -83,15 +82,11 @@ def main():
     if args.check:
         return report_profiles()
     work = args.earn or args.own
-    services = args.service
-    if work and not services:
-        desired = []
-        if (not args.profile and not cpu_scene.available()) or set(args.profile or ()).intersection((TEXT, TEXT2, PROFILE)):
-            desired.append("ollama")
-        if set(args.profile or ()).intersection((FLUX, LTX)):
-            desired.append("comfyui")
-        services = desired
-    services = list(dict.fromkeys(SERVICES if services is None else services))
+    services = list(dict.fromkeys(args.service or ()))
+    if args.nvidia and not services:
+        parser.error("--nvidia benötigt einen ausdrücklich gewählten --service ollama oder --service comfyui")
+    if not work and not services:
+        return report_profiles()
     pending = [service for service in services if not available(service)]
     if pending:
         compose = ["docker", "compose", "-f", "compose.yaml"]

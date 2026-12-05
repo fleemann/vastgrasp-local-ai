@@ -6,8 +6,9 @@ from pathlib import Path
 import struct
 import subprocess
 import sys
+import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 import zlib
 
 if sys.flags.isolated:
@@ -105,6 +106,43 @@ class Scene(unittest.TestCase):
         self.assertFalse(Path(f"/proc/{pid}").exists())
 
 
+class Setup(unittest.TestCase):
+    def test_default_and_workers_never_provision_services(self):
+        import setup
+        for flags in ([], ["--own"], ["--earn", "--profile", "flux_image_v1"]):
+            with (patch.object(sys, "argv", ["setup.py", *flags]),
+                  patch.object(setup, "report_profiles") as check, patch.object(setup, "run_worker") as worker,
+                  patch.object(setup, "available", side_effect=AssertionError("unexpected service installation")),
+                  patch.object(subprocess, "run", side_effect=AssertionError("unexpected Docker call"))):
+                setup.main()
+                self.assertEqual(check.called, not flags)
+                self.assertEqual(worker.called, bool(flags))
+
+    def test_explicit_gpu_service(self):
+        import setup
+        with (patch.object(sys, "argv", ["setup.py", "--service", "comfyui", "--nvidia"]),
+              patch.object(setup, "available", side_effect=[False, True]), patch.object(subprocess, "run") as start):
+            setup.main()
+            self.assertEqual(start.call_args.args[0], ["docker", "compose", "-f", "compose.yaml", "-f",
+                             "compose.nvidia.yaml", "up", "--detach", "--build", "--wait", "comfyui"])
+
+    @unittest.skipIf(sys.flags.isolated, "source starters only")
+    def test_source_starters_without_python(self):
+        repo = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = Path(tmp)
+            (tools/"dirname").symlink_to("/usr/bin/dirname")
+            docker = tools/"docker"
+            docker.write_text("#!/bin/sh\nexit 99\n")
+            docker.chmod(0o755)
+            run = subprocess.run(["/bin/sh", str(repo/"start.sh")], env={"PATH": tmp}, capture_output=True)
+            self.assertEqual(run.returncode, 2)
+            self.assertIn(b"Python 3", run.stderr)
+        cmd = (repo/"start.cmd").read_text().lower()
+        self.assertNotIn("docker", cmd)
+        self.assertIn("py -3 setup.py %*", cmd)
+
+
 class ModelDownload(unittest.TestCase):
     def test_negative_and_positive_preflight(self):
         g = resources.GIB
@@ -116,8 +154,7 @@ class ModelDownload(unittest.TestCase):
             ((12*g, 10, 0), [card], "/models", 8*g, False), ((12*g, 0, 0), [card], "/models", 8*g, True)]:
             with (patch.object(models, "exchange", side_effect=[{"models": []}, {"status": "success"}]) as api,
                   patch.object(models, "host_memory_cpu", return_value=host),
-                  patch.object(models, "Nvidia") as gpu, patch.object(models, "model_directory", return_value=directory),
-                  patch.object(models.shutil, "disk_usage", return_value=Mock(free=disk))):
+                  patch.object(models, "Nvidia") as gpu, patch.object(models, "model_space", return_value=disk if directory else None)):
                 gpu.return_value.sample.return_value = cards
                 if expected:
                     models.text_model(install=True)
@@ -125,6 +162,19 @@ class ModelDownload(unittest.TestCase):
                     with self.assertRaises(RuntimeError):
                         models.text_model(install=True)
                 self.assertEqual(any(c.args[0].endswith("/pull") for c in api.call_args_list), expected)
+
+    def test_volume_identity_and_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            blobs = folder/"blobs"
+            blobs.mkdir()
+            def visible(digest):
+                file = blobs/("sha256-"+digest)
+                return file.is_file() and models.hashlib.sha256(file.read_bytes()).hexdigest()==digest
+            for probe, expected in ((visible, True), (lambda _: False, False)):
+                with patch.object(models, "blob_visible", side_effect=probe):
+                    self.assertEqual(models.verified_space(folder) is not None, expected)
+                self.assertEqual(list(blobs.iterdir()), [])
 
     def test_installed_model_skips_resources_and_pull(self):
         with (patch.object(models, "exchange", return_value={"models": [{"name": models.MODEL}]}) as api,

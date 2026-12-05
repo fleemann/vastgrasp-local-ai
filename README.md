@@ -15,7 +15,7 @@ flatpak run com.vastgrasp.LocalAI
 
 Öffne **VastGrasp Lokale KI**. Der Standardbrowser öffnet die Geräteanmeldung auf vastgrasp.com. Melde dich dort an und bestätige die Kopplung. Das Gerätefenster zeigt anschließend **Verbunden**. Die Kopplung funktioniert auch auf einem Rechner ohne Modelle. Beim Wiederöffnen verwendet die App den gespeicherten Geräteschlüssel und übernimmt im Verdienstmodus eigene und freigegebene Aufträge. Mit **Pause**, **Fortsetzen** und **Beenden** steuerst du die Arbeit.
 
-Unter **Modellhilfe** findest du die Ollama-Installation und die Anleitung für Bild- und Videomodelle. Wenn Ollama läuft, kannst du dort den Download von **qwen2.5:7b** ausdrücklich bestätigen (rund 5 GB). Vor dem Download prüft der Client GPU- und RAM-Reserven und 8 GiB freien Platz im tatsächlichen Ollama-Modellordner. Sind die Messwerte im Sandbox- oder Dienstkontext unzugänglich, wird der Download gesperrt. Mit `--check-text-model` kannst du denselben Vorcheck im Terminal ausführen. Modelle und Resultate liegen beim jeweiligen lokalen Dienst. Das Gerätefenster prüft wiederkehrend, welche Profile einsatzbereit sind.
+Unter **Modellhilfe** findest du die Ollama-Installation und die Anleitung für Bild- und Videomodelle. Wenn Ollama läuft, kannst du dort den Download von **qwen2.5:7b** ausdrücklich bestätigen (rund 5 GB). Vor dem Download prüft der Client GPU- und RAM-Reserven und 8 GiB freien Platz im tatsächlichen Ollama-Modellordner. Eine temporäre 32-Byte-Probe im Blob-Verzeichnis prüft per Loopback, ob der laufende Dienst dasselbe Volume sieht. Sind die Messwerte im Sandbox- oder Dienstkontext unzugänglich, wird der Download gesperrt. Mit `--check-text-model` kannst du denselben Vorcheck im Terminal ausführen. Modelle und Resultate liegen beim jeweiligen lokalen Dienst. Das Gerätefenster prüft wiederkehrend, welche Profile einsatzbereit sind.
 
 Der Browser verwendet einen kurzlebigen Einmalcode mit PKCE. Die App speichert ausschließlich Gerätekennung und Geräteschlüssel in ihrem privaten Datenverzeichnis (0700, Gerätedatei 0600). Beim Flatpak liegt es unter `~/.var/app/com.vastgrasp.LocalAI/data/vastgrasp-device/`. Pilot und Staging verwenden separate Schlüssel. Unter „Meine Geräte“ kannst du den Zugriff widerrufen. Beim nächsten bestätigten HTTP 401 verwirft die App den widerrufenen Schlüssel und bietet **Erneut koppeln** an. Netzwerk- und Dienstausfälle übersteht die bestehende Kopplung. Deinstalliere die App über die Softwareverwaltung.
 
@@ -77,12 +77,12 @@ Nach jeder erfolgreichen oder abgebrochenen aktiven Fremdberechnung zeigt das Fe
 
 ## Workflows aus dem Quellcode ausführen
 
-Lade die [Quelldateien als ZIP](https://github.com/fleemann/vastgrasp-local-ai/archive/refs/heads/main.zip) herunter und entpacke es. Für neue Dienste brauchst du Docker mit Compose, unter Windows Docker Desktop mit Linux-Containern. Starte Docker und dann den Installer.
+Lade die [Quelldateien als ZIP](https://github.com/fleemann/vastgrasp-local-ai/archive/refs/heads/main.zip) herunter und entpacke es. Für die Bestandsprüfung brauchst du Python 3. Wenn du einen neuen Modellserver einrichten möchtest, brauchst du zusätzlich Docker mit Compose, unter Windows Docker Desktop mit Linux-Containern.
 
 - **Windows** · Doppelklicke auf `start.cmd`.
 - **Linux oder macOS** · Öffne im entpackten Ordner ein Terminal und führe `sh start.sh` aus.
 
-Ist Python 3 installiert, erkennt der Installer ein bereits laufendes Ollama oder ComfyUI und verwendet es weiter. Ohne Python startet Docker beide Dienste und benötigt dafür freie Ports 11434 und 8188. Für einen Rechner mit NVIDIA-GPU und eingerichtetem Docker-GPU-Zugriff ergänze beim ersten Start `--nvidia`. Unter Windows funktioniert das im Terminal mit `start.cmd --nvidia`, unter Linux mit `sh start.sh --nvidia`. Die Grundeinstellung nutzt die CPU. Mit `--service ollama` oder `--service comfyui` installierst du nur einen Dienst. Plane für die Software mehrere GB Download und freien Speicher ein. Beim ersten Start baut Docker das ComfyUI-Image. Der Befehl meldet für jeden Dienst seine geprüfte API-Adresse.
+Der Start ohne Argumente prüft mit Python 3 die vorhandenen Dienste und den lokalen CPU-Encoder. Ohne Python weist der Starter auf den nativen Installer hin. Einen gewünschten Dienst startest du gezielt mit `--service ollama` oder `--service comfyui`. Für neue GPU-Container ergänze `--nvidia`, zum Beispiel `sh start.sh --service comfyui --nvidia` oder `start.cmd --service comfyui --nvidia`.
 
 **Textmodell für den Beispielworkflow laden** (mehrere GB):
 
@@ -125,7 +125,7 @@ Lass die Modelle an die lokale Loopback-Adresse gebunden. Beide Beispiele laufen
 
 ## Kursentwürfe für andere Konten erstellen
 
-Für **vastgrasp.com** öffne ein Terminal im entpackten Verzeichnis und starte unter Linux oder macOS `sh start.sh --earn`, unter Windows `start.cmd --earn`. Für die getrennte Testumgebung ergänze `--staging`. Dieser Modus benötigt Python 3. Ein vorhandenes Ollama wird weiterverwendet. Für die bisherigen Kursentwürfe benötigt es das installierte Modell `qwen2.5:7b`. Für GPU-Container bei der ersten Einrichtung zusätzlich `--nvidia` angeben.
+Für **vastgrasp.com** öffne ein Terminal im entpackten Verzeichnis und starte unter Linux oder macOS `sh start.sh --earn`, unter Windows `start.cmd --earn`. Für die getrennte Testumgebung ergänze `--staging`. Dieser Modus benötigt Python 3. Ein vorhandenes Ollama wird weiterverwendet. Für die bisherigen Kursentwürfe benötigt es das installierte Modell `qwen2.5:7b`. Einen neuen GPU-Dienst richtest du ausdrücklich mit `--service ollama --nvidia` oder `--service comfyui --nvidia` ein.
 
 Dein Konto braucht die Freigabe „Eigene Geräte“ im Adminbereich. Melde dich im angezeigten Webchat an, öffne **Meine Geräte**, kopple deinen Rechner und gib den einmaligen Schlüssel im Terminal ein. Er bleibt für diesen Start im Arbeitsspeicher. Der Client holt freigegebene Kursthemen ab, solange er läuft. Mit Strg+C beendest du die Bereitstellung. In **Meine Geräte** kannst du einen Schlüssel widerrufen. Für einen späteren Start verwende deinen im Passwortmanager verwahrten Schlüssel oder kopple den Rechner neu.
 

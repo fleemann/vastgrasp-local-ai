@@ -1,48 +1,70 @@
 """Explicit installation of the legacy text model on a suitable local device."""
+import hashlib
 import os
 from pathlib import Path
-import shutil
+import secrets
+from urllib import error, request
 
 from compute_profiles import MODEL, OLLAMA
-from device_http import exchange
+from device_http import direct_open, exchange
 from device_resources import GIB, Nvidia, allowed, host_memory_cpu
 
 
-def model_directory():
-    # A kit process may live on a different filesystem from the Ollama listener
-    # (Flatpak, Docker, system service). Never substitute space in the kit's cwd.
-    sockets = set()
-    for family in ("tcp", "tcp6"):
-        table = Path("/proc/net") / family
-        if table.exists():
-            for row in table.read_text().splitlines()[1:]:
-                fields = row.split()
-                if fields[3] == "0A" and int(fields[1].split(":")[1], 16) == 11434:
-                    sockets.add("socket:[" + fields[9] + "]")
-    if not sockets:
-        return None
-    locations = []
-    for proc in Path("/proc").iterdir():
-        if not proc.name.isdecimal():
-            continue
+def blob_visible(digest):
+    req = request.Request(OLLAMA + "/blobs/sha256:" + digest, method="HEAD")
+    try:
+        with direct_open(req, timeout=3) as response:
+            return response.status == 200
+    except error.HTTPError as exc:
+        exc.close()
+        if exc.code == 404:
+            return False
+        raise
+
+
+def verified_space(directory):
+    # A loopback daemon may be in a different mount namespace. Prove that it
+    # sees these bytes using its content-addressed blob API. No model manifest
+    # or inference call is involved. Pin the directory FD for stat and cleanup.
+    folder = os.open(directory/"blobs", os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        payload = secrets.token_bytes(32)
+        digest = hashlib.sha256(payload).hexdigest()
+        name = "sha256-" + digest
+        if blob_visible(digest):
+            return None
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=folder)
         try:
-            if (proc/"comm").read_text().strip() != "ollama":
+            with os.fdopen(fd, "wb") as marker:
+                marker.write(payload)
+            if blob_visible(digest):
+                space = os.fstatvfs(folder)
+                return space.f_bavail * space.f_frsize
+        finally:
+            os.unlink(name, dir_fd=folder)
+    finally:
+        os.close(folder)
+    return None
+
+
+def model_space():
+    import pwd
+    paths = [Path.home()/".ollama/models"]
+    if os.environ.get("OLLAMA_MODELS"):
+        paths.insert(0, Path(os.environ["OLLAMA_MODELS"]))
+    try:
+        paths.append(Path(pwd.getpwnam("ollama").pw_dir)/".ollama/models")
+    except KeyError:
+        pass
+    for directory in dict.fromkeys(paths):
+        if directory.is_absolute() and ".." not in directory.parts:
+            try:
+                free = verified_space(directory)
+                if free is not None:
+                    return free
+            except OSError:
                 continue
-            if not any(os.readlink(fd) in sockets for fd in (proc/"fd").iterdir()):
-                continue
-            env = dict(entry.split(b"=", 1) for entry in (proc/"environ").read_bytes().split(b"\0") if b"=" in entry)
-            if b"OLLAMA_MODELS" in env:
-                directory = Path(os.fsdecode(env[b"OLLAMA_MODELS"]))
-            else:
-                directory = Path(os.fsdecode(env[b"HOME"])) / ".ollama/models"
-            if directory.is_absolute() and ".." not in directory.parts:
-                path = proc / "root" / directory.relative_to("/")
-                # Ollama creates its model store on startup. Refuse ambiguous or hidden mounts.
-                if path.is_dir():
-                    locations.append(path)
-        except (OSError, KeyError):
-            continue
-    return locations[0] if len(locations) == 1 else None
+    return None
 
 
 def preflight():
@@ -60,10 +82,11 @@ def preflight():
         profiles, why = allowed(host, Nvidia().sample())
         if "ollama_text_v1" not in profiles:
             return False, "Der Modelldownload wartet auf GPU- und Systemreserven: " + why
-        directory = model_directory()
-        if directory is None:
-            return False, "Der Modellordner des lokalen Ollama-Dienstes ist für die Speicherprüfung nicht zugänglich."
-        if shutil.disk_usage(directory).free < 8 * GIB:
+        free = model_space()
+        if free is None:
+            return False, ("Das lokale Ollama-Volume ist für die Speicherprüfung nicht zugänglich. "
+                           "Der Modelldownload ist gesperrt. CPU-Szenen bleiben verfügbar.")
+        if free < 8 * GIB:
             return False, "Im Ollama-Modellordner werden 8 GiB freier Speicher benötigt."
     except (OSError, ValueError, KeyError, StopIteration, AttributeError):
         return False, "GPU-, RAM- oder Speicherreserven lassen sich nicht bestätigen."
