@@ -21,6 +21,7 @@ def collect(vram, **patches):
     stop = threading.Event()
     with ExitStack() as stack:
         stack.enter_context(patch.object(setup, "gpu_memory", return_value=vram))
+        stack.enter_context(patch.object(setup, "settings", None))  # Never write this user's real settings.
         stack.enter_context(patch.object(stop, "wait", return_value=False))
         for name, value in patches.items():
             stack.enter_context(patch.object(setup, name, value))
@@ -100,6 +101,121 @@ class Setup(unittest.TestCase):
             unsigned = Path(folder) / "setup.exe"
             unsigned.write_bytes(b"MZ")
             self.assertFalse(setup.signed_by_ollama(unsigned))
+
+
+class ApprovedModels(unittest.TestCase):
+    """The platform names a source per approved digest. Only a matching local digest is kept."""
+    GOOD, OTHER = "a" * 64, "b" * 64
+
+    def reply(self, **extra):
+        return {"models": {"flash": [self.GOOD], "pro": [self.GOOD], "owner_tutor": []}, **extra}
+
+    def pull(self, reply, local_digest, version=(0, 12, 6), tags=None):
+        calls = []
+        tags = {} if tags is None else tags
+        def exchange(url, body=None, token=None, timeout=0):
+            calls.append((url.rsplit("/", 1)[1], body))
+            if url.endswith("/text-models"):
+                self.assertEqual(token, "dev_token")
+                return reply
+            if url.endswith("/pull"):
+                tags[body["model"]] = local_digest
+                return {"status": "success"}
+            return {"models": [{"name": name, "digest": digest} for name, digest in tags.items()]}
+        lines = []
+        setup.rejected.clear()
+        with patch.object(setup, "exchange", exchange), patch.object(setup, "ollama_version", return_value=version), \
+             patch.object(device_models, "reserves", return_value=""), patch.object(setup, "remove_model") as remove, \
+             patch.object(setup, "upgrade", return_value="restart") as upgrade:
+            first = setup.approved_models(lines.append, threading.Event(), "http://127.0.0.1:9", "dev_token")
+            second = setup.approved_models(lines.append, threading.Event(), "http://127.0.0.1:9", "dev_token")
+        return first, second, calls, remove, upgrade, lines
+
+    def test_named_source_is_pulled_once_for_all_roles(self):
+        downloads = {self.GOOD: {"ollama_name": "qwen3:8b"}}
+        first, second, calls, remove, upgrade, lines = self.pull(self.reply(downloads=downloads), self.GOOD)
+        self.assertEqual((first, second), (True, True))
+        self.assertEqual([body for kind, body in calls if kind == "pull"], [{"model": "qwen3:8b", "stream": False}])
+        remove.assert_not_called()
+        upgrade.assert_not_called()
+
+    def test_mismatching_download_is_removed_and_never_repeated(self):
+        downloads = {self.GOOD: {"ollama_name": "qwen3:8b"}}
+        first, second, calls, remove, upgrade, lines = self.pull(self.reply(downloads=downloads), self.OTHER)
+        self.assertEqual((first, second), (False, True))
+        self.assertEqual(len([1 for kind, body in calls if kind == "pull"]), 1)
+        remove.assert_called_once_with("qwen3:8b")
+        self.assertIn("stimmt nicht mit der Freigabe überein", lines[-1])
+
+    def test_server_without_sources_and_installed_models_pull_nothing(self):
+        for reply, tags in ((self.reply(), {}), (self.reply(downloads={self.GOOD: {"ollama_name": "qwen3:8b"}}), {"own": self.GOOD}),
+                            (self.reply(downloads={self.GOOD: {"ollama_name": "../evil"}}), {}),
+                            (self.reply(downloads={self.GOOD: {"ollama_name": "qwen3:cloud"}}), {})):
+            first, second, calls, remove, upgrade, lines = self.pull(reply, self.GOOD, tags=tags)
+            self.assertEqual((first, second), (True, True))
+            self.assertFalse([1 for kind, body in calls if kind == "pull"])
+
+    def test_old_service_is_upgraded_before_any_pull(self):
+        downloads = {self.GOOD: {"ollama_name": "qwen3:8b"}}
+        first, second, calls, remove, upgrade, lines = self.pull(self.reply(downloads=downloads), self.GOOD, version=(0, 5, 7))
+        self.assertEqual(first, "restart")
+        self.assertFalse([1 for kind, body in calls if kind == "pull"])
+
+    def test_setup_waits_for_pairing_then_restarts_on_a_new_service_address(self):
+        access = iter([{}, {"origin": "http://127.0.0.1:9", "token": "dev_token"}])
+        with patch.object(device_models, "text_model", return_value="ok"), \
+             patch.object(setup, "approved_models", return_value="restart") as approved:
+            lines = []
+            stop = threading.Event()
+            with patch.object(setup, "gpu_memory", return_value=12 * GIB), patch.object(stop, "wait", return_value=False), \
+                 patch.object(setup, "ollama_running", return_value=True):
+                self.assertEqual(setup.run(lines.append, stop, lambda: next(access)), "restart")
+        approved.assert_called_once()
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows registry and events")
+class WindowsStartup(unittest.TestCase):
+    def test_settings_autostart_and_second_instance(self):
+        import winreg
+        import windows_startup as startup
+        base = r"Software\VastGrasp\Test-" + os.urandom(6).hex()
+        winreg.CreateKey(winreg.HKEY_CURRENT_USER, base + r"\Run").Close()
+        try:
+            with patch.object(startup, "KEY", base), patch.object(startup, "RUN", base + r"\Run"), \
+                 patch.object(startup, "NAME", "VastGrasp Test"):
+                self.assertEqual((startup.get("Paused"), startup.get("Autostart", 1)), (0, 1))
+                startup.put("Paused", True)
+                self.assertEqual(startup.get("Paused"), 1)
+                with tempfile.TemporaryDirectory() as folder:
+                    entry = Path(folder) / "device.py"
+                    entry.write_text("")
+                    with patch.object(startup, "ENTRY", entry):
+                        self.assertTrue(startup.autostart("staging", True))
+                        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, base + r"\Run") as key:
+                            line = winreg.QueryValueEx(key, "VastGrasp Test")[0]
+                        self.assertTrue(line.endswith(f'-I "{entry}" --background --staging'), line)
+                        self.assertIn("pythonw.exe", line)
+                        self.assertTrue(startup.autostart_enabled())
+                        self.assertFalse(startup.autostart("staging", False))
+                        self.assertFalse(startup.autostart_enabled())
+                with patch.object(startup, "ENTRY", Path("missing") / "device.py"):
+                    self.assertFalse(startup.autostart("pilot", True))  # Never registered outside an installation.
+        finally:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, base + r"\Run")
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, base)
+        with patch.object(os.path, "expanduser", return_value="test-" + os.urandom(6).hex()):
+            first, second = startup.Instance(), startup.Instance()
+        try:
+            self.assertEqual((first.first, second.first), (True, False))
+            self.assertFalse(first.requested("show"))
+            second.signal("show")
+            self.assertTrue(first.requested("show"))
+            self.assertFalse(first.requested("show"))
+            second.signal("quit")
+            self.assertTrue(first.requested("quit"))
+        finally:
+            first.close()
+            second.close()
 
 
 if __name__ == "__main__":

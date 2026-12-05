@@ -1,6 +1,7 @@
 """Linux graphical launcher for browser pairing and supervised earning."""
 import os
 import threading
+from urllib.error import HTTPError
 from device_models import text_model
 
 from device_link import Store, pair, open_browser
@@ -15,6 +16,7 @@ class Controls:
         self.paused = threading.Event()
         self.connect = threading.Event()
         self.changed = threading.Event()
+        self.forget = threading.Event()
 
     def wait(self, seconds):
         self.changed.wait(seconds)
@@ -25,7 +27,7 @@ class Controls:
         self.changed.set()
 
 
-def session(environment, controls, show):
+def session(environment, controls, show, paired=lambda identity: None, idle=False):
     try:
         store = Store(environment)
     except BlockingIOError:
@@ -33,7 +35,9 @@ def session(environment, controls, show):
         return
     try:
         identity = store.load()
-        reconnect = False
+        reconnect = idle
+        if idle and identity is None:
+            show("Nicht gekoppelt", "Melde dich an, damit dieser Rechner Aufträge übernimmt.", True)
         while not controls.stop.is_set():
             if identity is None:
                 if reconnect and not controls.connect.is_set():
@@ -49,20 +53,35 @@ def session(environment, controls, show):
                     store.save(identity)
                 except InterruptedError:
                     return
-                except (OSError, RuntimeError, ValueError):
-                    show("Kopplung ausstehend", "Browserkopplung erneut starten.", True)
+                except (OSError, RuntimeError, ValueError) as exc:
+                    # Name the cause without passing exception text, URLs or codes to the window.
+                    if isinstance(exc, TimeoutError):
+                        why = "Die Anmeldung im Browser wurde nicht abgeschlossen."
+                    elif isinstance(exc, HTTPError):
+                        why = "Die Plattform hat die Kopplung abgelehnt."
+                    elif isinstance(exc, OSError):
+                        why = "Die Plattform ist nicht erreichbar. Prüfe die Internetverbindung."
+                    else:
+                        why = "Die Antwort der Plattform war ungültig."
+                    show("Kopplung ausstehend", why + " Starte die Anmeldung erneut.", True)
                     reconnect = True
                     continue
             if controls.stop.is_set():
                 break
+            controls.forget.clear()
+            paired(identity)
             show("Gekoppelt", "Prüfe Verbindung und Modelle.", False)
             outcome = automatic(environment, identity["device_token"], controls,
                                 lambda link, status: show(link, status, False), store=store)
-            if outcome == "revoked":
+            if outcome in ("revoked", "forgotten"):
                 store.forget()
                 identity = None
                 reconnect = True
-                show("Gerätezugang widerrufen", "Für weitere Aufträge erneut im Browser koppeln.", True)
+                paired(None)
+                if outcome == "revoked":
+                    show("Gerätezugang widerrufen", "Für weitere Aufträge erneut im Browser koppeln.", True)
+                else:
+                    show("Gerät getrennt", "Die Kopplung ist von diesem Rechner gelöscht. Für weitere Aufträge erneut koppeln.", True)
     finally:
         store.close()
 

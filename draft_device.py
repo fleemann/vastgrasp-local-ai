@@ -13,7 +13,7 @@ from urllib import error
 
 import compute_device
 import cpu_scene
-from compute_profiles import MODEL, OUTPUTS, TEXT, TEXT2, discover_models, ready_profiles, tutor_selection
+from compute_profiles import MODEL, OLLAMA, OUTPUTS, TEXT, TEXT2, discover_models, ready_profiles, tutor_selection
 from device_http import PILOT, STAGING, check_origin, exchange
 
 PROFILE = "ollama_draft_v1"
@@ -51,7 +51,7 @@ def generate(topic, *, guarded=False):
     }
     if guarded:
         body["options"].update(num_thread=2, num_batch=128, num_gpu=-1)
-    row = exchange("http://127.0.0.1:11434/api/chat", body, timeout=220)
+    row = exchange(OLLAMA + "/chat", body, timeout=220)
     if row.get("done") is not True or row.get("done_reason") == "length":
         raise ValueError("Ollama hat den Entwurf nicht vollständig ausgegeben.")
     return json.loads(row["message"]["content"])

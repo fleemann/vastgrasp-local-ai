@@ -1,6 +1,6 @@
 # Installer bauen und prüfen
 
-Unter Linux öffnet der Menüeintrag das grafische Gerätefenster. Browseranmeldung, lokal gespeicherte Gerätekopplung und Lastschutz gehören zum normalen Start. Die Windows- und macOS-Starter öffnen das Gerätefenster im Standardbrowser. Dort sind Anmeldung, Pause, Fortsetzen und Beenden verfügbar.
+Unter Linux öffnet der Menüeintrag das grafische Gerätefenster. Browseranmeldung, lokal gespeicherte Gerätekopplung und Lastschutz gehören zum normalen Start. Die Windows- und macOS-Starter öffnen das Gerätefenster im Standardbrowser. Dort sind Anmeldung, Pause, Fortsetzen und Beenden verfügbar. Unter Windows kommen Autostart und „Gerät trennen“ dazu; der Client läuft dort ohne offenen Tab weiter.
 
 ## Linux
 

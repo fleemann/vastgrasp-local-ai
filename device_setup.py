@@ -1,23 +1,38 @@
 """Automatic setup of the optional text service, matched to this computer's hardware.
 
-CPU scenes ship with the installer. The legacy text model needs an NVIDIA card with the
-admission headroom from device_resources.START_VRAM, so smaller computers download nothing.
+CPU scenes ship with the installer. Text models need an NVIDIA card with the admission
+headroom from device_resources.START_VRAM, so smaller computers download nothing.
 """
+import atexit
+import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import socket
 import subprocess
 import sys
 import tempfile
-from urllib import request
+from urllib import error, request
+import zipfile
 
-from compute_profiles import MODEL, OLLAMA, TEXT
-from device_http import exchange
+from compute_profiles import MODEL, OLLAMA, OLLAMA_PORT, TEXT, TEXT2
+from device_http import direct_open, exchange
 from device_resources import GIB, START_VRAM, Nvidia
 
+settings = None
+if sys.platform == "win32":
+    import windows_startup as settings
+
 OLLAMA_SETUP = "https://ollama.com/download/OllamaSetup.exe"
+OLLAMA_ZIP = "https://ollama.com/download/ollama-windows-amd64.zip"
 PUBLISHER = "O=Ollama Inc."
+MINIMUM = (0, 12, 6)  # compute_profiles.text_capabilities requires this /chat behaviour for ollama_text_v2.
 SETUP_LIMIT = 4 * GIB
 RETRY_SECONDS = 300
+ROLES = ("flash", "pro", "owner_tutor")
+rejected = set()  # (name, digest) pairs whose pulled content did not match the approval.
+upgraded = []
 
 
 def gpu_memory():
@@ -35,11 +50,19 @@ def plan(vram):
 
 def summary(vram):
     if TEXT in plan(vram):
-        return f"Grafikkarte mit {vram / GIB:.0f} GiB: CPU-Szenen und Textmodell."
+        return f"Grafikkarte mit {vram / GIB:.0f} GiB: CPU-Szenen und Textmodelle."
     if vram:
         return (f"Grafikkarte mit {vram / GIB:.0f} GiB: Dieser Rechner rendert CPU-Szenen. "
                 f"Textmodelle brauchen {START_VRAM[TEXT]} GiB Grafikspeicher, es wird nichts heruntergeladen.")
     return "Keine NVIDIA-Grafikkarte erkannt: Dieser Rechner rendert CPU-Szenen, es wird nichts heruntergeladen."
+
+
+def ollama_version():
+    try:
+        parts = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:[-+].*)?", exchange(OLLAMA + "/version", timeout=3)["version"])
+        return tuple(map(int, parts.groups())) if parts else None
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
 
 
 def ollama_running():
@@ -63,10 +86,9 @@ def signed_by_ollama(path):
     return result.returncode == 0 and PUBLISHER in [part.strip() for part in result.stdout.split(",")]
 
 
-def download_setup(folder, stop):
-    """Fetch the vendor installer over HTTPS. Its signature is the trust decision, not the URL."""
-    target = Path(folder) / "OllamaSetup.exe"
-    with request.urlopen(request.Request(OLLAMA_SETUP), timeout=30) as reply, target.open("wb") as file:
+def fetch(url, target, stop):
+    """Fetch a vendor file over HTTPS. Its signature is the trust decision, not the URL."""
+    with request.urlopen(request.Request(url), timeout=30) as reply, target.open("wb") as file:
         if not reply.geturl().startswith("https://"):
             raise ValueError("Unerwartete Downloadadresse.")
         size = 0
@@ -78,9 +100,23 @@ def download_setup(folder, stop):
     return target
 
 
-def install_ollama(report, stop):
-    """Per-user vendor installer: no administrator prompt and no questions."""
-    if not ollama_app().is_file():
+def download_setup(folder, stop):
+    return fetch(OLLAMA_SETUP, Path(folder) / "OllamaSetup.exe", stop)
+
+
+def await_ollama(stop):
+    for _ in range(60):
+        if ollama_running():
+            return
+        if stop.wait(2):
+            raise ValueError("Einrichtung abgebrochen.")
+    raise OSError("Ollama antwortet nach der Installation nicht.")
+
+
+def install_ollama(report, stop, update=False):
+    """Per-user vendor installer: no administrator prompt and no questions. True if it ran."""
+    ran = update or not ollama_app().is_file()
+    if ran:
         report("Ollama wird heruntergeladen.")
         with tempfile.TemporaryDirectory() as folder:
             setup = download_setup(folder, stop)
@@ -91,34 +127,179 @@ def install_ollama(report, stop):
     if not ollama_running() and ollama_app().is_file():
         subprocess.Popen([str(ollama_app())], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, close_fds=True)
-    for _ in range(60):
-        if ollama_running():
-            return
-        if stop.wait(2):
-            raise ValueError("Einrichtung abgebrochen.")
-    raise OSError("Ollama antwortet nach der Installation nicht.")
+    await_ollama(stop)
+    return ran
 
 
-def run(report, stop):
-    """Report one user-visible line at a time. Returns once this computer is fully set up."""
+def private_mode():
+    """This process talks to the client's own Ollama instead of the regular service on port 11434."""
+    return bool(settings) and OLLAMA_PORT != 11434 and settings.private_port() == OLLAMA_PORT
+
+
+def install_private(report, stop):
+    """Own Ollama beside a foreign, older one. The foreign service, its models and its work stay untouched."""
+    target = settings.private_runtime()
+    home = target.parent
+    home.mkdir(parents=True, exist_ok=True)
+    if shutil.disk_usage(home).free < 8 * GIB:
+        raise RuntimeError("Für die eigene Ollama-Laufzeit werden 8 GiB freier Speicher benötigt.")
+    report("Das vorhandene Ollama ist zu alt. Eine eigene Laufzeit wird heruntergeladen (rund 1,7 GB).")
+    with tempfile.TemporaryDirectory(dir=home) as folder:
+        archive = fetch(OLLAMA_ZIP, Path(folder) / "ollama.zip", stop)
+        staged = Path(folder) / "ollama"
+        with zipfile.ZipFile(archive) as source:
+            for name in source.namelist():
+                if name.startswith("/") or ":" in name or "\\" in name or ".." in PurePosixPath(name).parts:
+                    raise ValueError("Unerwarteter Aufbau des Ollama-Archivs.")
+            source.extractall(staged)
+        if not signed_by_ollama(staged / "ollama.exe"):
+            raise ValueError("Die Signatur der Ollama-Laufzeit ist ungültig.")
+        shutil.rmtree(target, ignore_errors=True)
+        os.replace(staged, target)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        settings.put("OllamaPort", probe.getsockname()[1])
+
+
+def start_private(stop):
+    """Serve the private runtime on its loopback port with its own model folder."""
+    if ollama_running():
+        return
+    env = {**os.environ, "OLLAMA_HOST": f"127.0.0.1:{OLLAMA_PORT}",
+           "OLLAMA_MODELS": str(settings.private_runtime().with_name("ollama-models"))}
+    process = subprocess.Popen([str(settings.private_runtime() / "ollama.exe"), "serve"], env=env,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               close_fds=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    atexit.register(process.terminate)
+    await_ollama(stop)
+
+
+def upgrade(report, stop):
+    """Bring Ollama to the version the approved models need. "restart" if the service address changed."""
+    if sys.platform != "win32" or not settings:
+        report("Für die freigegebenen Textmodelle wird Ollama ab Version 0.12.6 benötigt.")
+        return False
+    if upgraded:
+        report("Ollama bleibt nach der Aktualisierung zu alt für die freigegebenen Textmodelle.")
+        return False
+    upgraded.append(True)
+    if settings.get("OllamaManaged") and not private_mode():
+        install_ollama(report, stop, update=True)  # Installed by this client, so it may update it.
+        return False
+    install_private(report, stop)
+    return "restart"
+
+
+def model_name(value):
+    return (isinstance(value, str) and len(value) <= 120
+            and bool(re.fullmatch(r"[a-z0-9][a-z0-9._/-]*:[a-z0-9][a-z0-9._-]*", value))
+            and ".." not in value and not value.endswith(("-cloud", ":cloud")) and not value.startswith("cloud/"))
+
+
+def installed_digests():
+    tags = exchange(OLLAMA + "/tags", timeout=5)["models"]
+    return {tag["name"]: tag.get("digest") for tag in tags if isinstance(tag, dict) and isinstance(tag.get("name"), str)}
+
+
+def remove_model(name):
+    req = request.Request(OLLAMA + "/delete", data=json.dumps({"model": name}).encode(), method="DELETE",
+                          headers={"Content-Type": "application/json"})
+    try:
+        direct_open(req, timeout=30).close()
+    except OSError:
+        pass
+
+
+def approved_models(report, stop, origin, token):
+    """Pull the platform-approved text models this device lacks. True once nothing is left to do."""
+    from device_models import reserves
+    try:
+        reply = exchange(origin + "/v1/device/text-models", token=token, timeout=6)
+    except error.HTTPError as exc:
+        exc.close()
+        if exc.code == 404:
+            return True  # Pre-discovery server.
+        raise
+    models, downloads = reply.get("models"), reply.get("downloads")
+    if not isinstance(models, dict) or not isinstance(downloads, dict):
+        return True  # No sources named. Models that are already installed are still discovered.
+    installed = installed_digests()
+    wanted = []
+    for role in ROLES:
+        digests = [d for d in models.get(role) or [] if isinstance(d, str) and re.fullmatch(r"[a-f0-9]{64}", d)]
+        if any(digest in installed.values() for digest in digests):
+            continue
+        for digest in digests:
+            entry = downloads.get(digest)
+            name = entry.get("ollama_name") if isinstance(entry, dict) else None
+            if model_name(name) and (name, digest) not in rejected:
+                if (name, digest) not in wanted:
+                    wanted.append((name, digest))
+                break
+    if not wanted:
+        return True
+    version = ollama_version()
+    if version is None or version < MINIMUM:
+        return upgrade(report, stop)
+    for name, digest in wanted:
+        reason = reserves(TEXT2)
+        if reason:
+            raise RuntimeError(reason)
+        report(f"Freigegebenes Textmodell {name} wird geladen.")
+        if exchange(OLLAMA + "/pull", {"model": name, "stream": False}, timeout=7200).get("status") != "success":
+            raise ValueError("Ollama konnte die Modellinstallation nicht bestätigen.")
+        if installed_digests().get(name) != digest:
+            # Never offered: discovery only selects names whose local digest is approved.
+            rejected.add((name, digest))
+            remove_model(name)
+            report(f"Das geladene Modell {name} stimmt nicht mit der Freigabe überein und wurde entfernt.")
+            return False
+    report("Die freigegebenen Textmodelle sind eingerichtet.")
+    return True
+
+
+def run(report, stop, platform=None):
+    """Report one user-visible line at a time. Returns once this computer is fully set up.
+
+    platform() yields {"origin", "token"} once the device is paired. Returns "restart" if the
+    client has to start again on a new local service address.
+    """
     from device_models import text_model
     vram = gpu_memory()
     report(summary(vram))
     if TEXT not in plan(vram):
-        return
+        return None
+    legacy = False
+    approved = platform is None
     while not stop.is_set():
         try:
+            if private_mode():
+                start_private(stop)
             if not ollama_running():
                 if sys.platform != "win32":
                     report("Installiere und starte Ollama, dann lädt die App das Textmodell selbst.")
                     stop.wait(RETRY_SECONDS)
                     continue
-                install_ollama(report, stop)
-            report(f"Textmodell {MODEL} wird geprüft und bei Bedarf geladen (rund 5 GB).")
-            report(text_model(install=True))
-            return
+                if install_ollama(report, stop) and settings:
+                    settings.put("OllamaManaged", 1)
+            if not legacy:
+                report(f"Textmodell {MODEL} wird geprüft und bei Bedarf geladen (rund 5 GB).")
+                report(text_model(install=True))
+                legacy = True
+            if not approved:
+                access = platform()
+                if not access:
+                    stop.wait(10)  # Approved models are known once the device is paired.
+                    continue
+                outcome = approved_models(report, stop, access["origin"], access["token"])
+                if outcome == "restart":
+                    return "restart"
+                approved = outcome is True
+            if approved:
+                return None
         except RuntimeError as exc:  # Reserves are busy right now. The same check runs again later.
             report(str(exc) + " Die Einrichtung versucht es automatisch erneut.")
-        except (OSError, ValueError, TypeError, subprocess.SubprocessError):
-            report("Textmodell noch nicht eingerichtet. Die Einrichtung versucht es automatisch erneut.")
+        except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+            report("Textmodelle noch nicht eingerichtet. Die Einrichtung versucht es automatisch erneut.")
         stop.wait(RETRY_SECONDS)
+    return None

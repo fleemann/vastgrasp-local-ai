@@ -6,7 +6,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ("setup.py", "draft_device.py", "compute_device.py", "compute_graphs.py",
          "compute_profiles.py", "cpu_scene.py", "device_http.py", "device_link.py", "device_resources.py",
-         "macos_cpu.py", "windows_cpu.py", "windows_store.py", "browser_desktop.py", "device_setup.py", "device_models.py", "device_desktop.py", "device_supervisor.py", "packaging/device.py")
+         "macos_cpu.py", "windows_cpu.py", "windows_store.py", "windows_startup.py", "browser_desktop.py", "device_setup.py", "device_models.py", "device_desktop.py", "device_supervisor.py", "packaging/device.py")
 
 
 def stage(destination):

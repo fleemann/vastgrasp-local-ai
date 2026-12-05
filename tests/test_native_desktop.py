@@ -42,12 +42,14 @@ class NativeDesktop(unittest.TestCase):
             urls.append(urlsplit(url))
             opened.set()
 
-        def session(env, controls, show):
+        def session(env, controls, show, **options):
             paired.set()
             show("Verbunden", "Bereit", False)
             controls.stop.wait(8)
 
-        with patch.object(dashboard, "open_browser", browser), patch.object(dashboard, "session", session):
+        # Without the Windows integration the test leaves this user's autostart and running client alone.
+        with patch.object(dashboard, "open_browser", browser), patch.object(dashboard, "session", session), \
+             patch.object(dashboard, "startup", None):
             thread = threading.Thread(target=dashboard.desktop, args=("staging",), daemon=True)
             thread.start()
             self.assertTrue(opened.wait(5))
@@ -75,3 +77,74 @@ class NativeDesktop(unittest.TestCase):
                 self.assertTrue(json.loads(submit("stop", local, url.fragment)[1])["stopped"])
             thread.join(4)
             self.assertFalse(thread.is_alive())
+
+    def test_background_client_survives_its_tab_and_reopens_on_request(self):
+        class Startup:
+            values = {"Paused": 1}
+            enabled = False
+            def __init__(self):
+                self.first = True
+                self.signals = {"show": threading.Event(), "quit": threading.Event()}
+            Instance = lambda self: self
+            def requested(self, name):
+                hit = self.signals[name].is_set()
+                self.signals[name].clear()
+                return hit
+            def close(self):
+                pass
+            def get(self, name, default=0):
+                return self.values.get(name, default)
+            def put(self, name, value):
+                self.values[name] = int(value)
+            def autostart(self, environment, enabled):
+                self.enabled = enabled
+                return enabled
+            def autostart_enabled(self):
+                return self.enabled
+
+        fake = Startup()
+        urls = []
+        seen = {}
+        started = threading.Event()
+
+        def session(env, controls, show, paired, idle):
+            seen.update(idle=idle, paused=controls.paused.is_set())
+            paired({"device_id": "d", "device_token": "dev_" + "a" * 40})
+            started.set()
+            controls.forget.wait(8)
+            seen["forgotten"] = controls.forget.is_set()
+            controls.stop.wait(8)
+
+        with patch.object(dashboard, "open_browser", urls.append), patch.object(dashboard, "session", session), \
+             patch.object(dashboard, "startup", fake), patch.object(dashboard.device_setup, "run", return_value=None):
+            thread = threading.Thread(target=dashboard.desktop, args=("staging", True), daemon=True)
+            thread.start()
+            # A login start works without any browser contact and restores the pause.
+            self.assertTrue(started.wait(5))
+            self.assertEqual((urls, seen["idle"], seen["paused"]), ([], True, True))
+            self.assertTrue(fake.enabled)
+            fake.signals["show"].set()  # Second start from the Start menu.
+            for _ in range(40):
+                if urls:
+                    break
+                threading.Event().wait(.1)
+            url = urlsplit(urls[0])
+            conn = http.client.HTTPConnection(url.hostname, url.port, timeout=4)
+            def submit(action):
+                headers = {"Origin": "http://" + url.netloc, "Authorization": "Bearer " + url.fragment,
+                           "Content-Type": "application/json"}
+                conn.request("POST", "/control", json.dumps({"action": action}), headers)
+                return json.loads(conn.getresponse().read())
+            with closing(conn):
+                status = submit("status")
+                self.assertEqual((status["paired"], status["autostart"], status["paused"]), (True, True, True))
+                self.assertFalse(submit("autostart")["autostart"])
+                self.assertEqual(fake.values["Autostart"], 0)
+                self.assertFalse(submit("pause")["paused"])
+                self.assertEqual(fake.values["Paused"], 0)
+                submit("forget")
+            self.assertTrue(thread.is_alive())
+            fake.signals["quit"].set()  # Sent by the installer before it replaces files.
+            thread.join(6)
+            self.assertFalse(thread.is_alive())
+            self.assertTrue(seen["forgotten"])

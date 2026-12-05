@@ -86,22 +86,27 @@ def preflight():
             return True, ""
     except (OSError, ValueError, TypeError, AttributeError, KeyError):
         return False, "Der lokale Ollama-Dienst ist nicht erreichbar."
+    return False, reserves()
+
+
+def reserves(profile="ollama_text_v1"):
+    """Reason why a model download for this profile has to wait, or an empty string."""
     try:
         host = host_memory_cpu()
         if host[0] < 8 * GIB:
-            return False, "Der Modelldownload benötigt 8 GiB verfügbaren RAM."
+            return "Der Modelldownload benötigt 8 GiB verfügbaren RAM."
         profiles, why = allowed(host, Nvidia().sample())
-        if "ollama_text_v1" not in profiles:
-            return False, "Der Modelldownload wartet auf GPU- und Systemreserven: " + why
+        if profile not in profiles:
+            return "Der Modelldownload wartet auf GPU- und Systemreserven: " + why
         free = model_space()
         if free is None:
-            return False, ("Das lokale Ollama-Volume ist für die Speicherprüfung nicht zugänglich. "
-                           "Der Modelldownload ist gesperrt. CPU-Szenen bleiben verfügbar.")
+            return ("Das lokale Ollama-Volume ist für die Speicherprüfung nicht zugänglich. "
+                    "Der Modelldownload ist gesperrt. CPU-Szenen bleiben verfügbar.")
         if free < 8 * GIB:
-            return False, "Im Ollama-Modellordner werden 8 GiB freier Speicher benötigt."
+            return "Im Ollama-Modellordner werden 8 GiB freier Speicher benötigt."
     except (OSError, ValueError, KeyError, StopIteration, AttributeError):
-        return False, "GPU-, RAM- oder Speicherreserven lassen sich nicht bestätigen."
-    return False, ""
+        return "GPU-, RAM- oder Speicherreserven lassen sich nicht bestätigen."
+    return ""
 
 
 def text_model(*, install):

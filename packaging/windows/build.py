@@ -11,7 +11,7 @@ import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 
-VERSION = "1.4.1"
+VERSION = "1.5.0"
 FFMPEG_ZIP = "ffmpeg-9.1-essentials_build.zip"
 FFMPEG_ZIP_SHA256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
 ENCODER = "ffmpeg-9.1-essentials_build/bin/ffmpeg.exe"
@@ -119,7 +119,11 @@ def build(runtime, output, ffmpeg_zip):
                 # Open the device dashboard after an interactive install or upgrade. Silent installs stay headless.
                 tag(product,"CustomAction",Id="OpenClient",FileKey=fid,ExeCommand='-I "[AppDirectory]device.py"',
                     Return="asyncNoWait",Impersonate="yes")
+                # The worker keeps running without its window. Ask it to stop before files are checked for use.
+                tag(product,"CustomAction",Id="CloseClient",FileKey=fid,ExeCommand='-I "[AppDirectory]device.py" --quit',
+                    Return="ignore",Impersonate="yes")
                 sequence = tag(product,"InstallExecuteSequence")
+                tag(sequence,"Custom",Action="CloseClient",After="CostFinalize")
                 tag(sequence,"Custom",Action="OpenClient",After="InstallFinalize").text = "NOT Installed AND UILevel > 2"
             tag(feature,"ComponentRef",Id="C"+fid)
         ET.ElementTree(wix).write(work/"build.wxs",encoding="utf-8",xml_declaration=True)

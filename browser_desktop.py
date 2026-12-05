@@ -10,7 +10,12 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import device_setup
 from device_desktop import Controls, session
-from device_link import open_browser
+from device_link import SITES, open_browser
+
+# Windows keeps the worker running without its browser tab. Other systems stop with the tab.
+startup = None
+if sys.platform == "win32":
+    import windows_startup as startup
 
 PAGE = """<!doctype html><html lang="de"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -23,7 +28,8 @@ button:first-of-type{background:#184d40;color:white}small{display:block;margin-t
 <p role="status" id="status">Geräteclient startet.</p>
 <button id="retry" hidden>Erneut anmelden</button> <button id="pause" disabled>Pause</button> <button id="stop">Beenden</button>
 <p id="setup">Hardware wird geprüft.</p>
-<small>Die Einrichtung läuft automatisch und richtet sich nach der Hardware dieses Rechners. „Beenden“ stoppt die Aufträge auf diesem Gerät.</small></main>
+<p><button id="autostart" hidden>Autostart</button> <button id="forget" hidden>Gerät trennen</button></p>
+<small id="note"></small></main>
 <script nonce="NONCE">
 const key=location.hash.slice(1)||sessionStorage.getItem("device-control");
 history.replaceState(null,"",location.pathname);
@@ -40,6 +46,10 @@ async function request(action){
  find("pause").textContent=data.paused?"Fortsetzen":"Pause";
  find("pause").disabled=!data.running;
  find("stop").disabled=data.stopped;
+ find("autostart").hidden=data.autostart===null;
+ find("autostart").textContent=data.autostart?"Autostart ausschalten":"Autostart einschalten";
+ find("forget").hidden=!data.paired;
+ find("note").textContent=data.note;
  return !data.stopped;
 }
 let timer;
@@ -48,7 +58,8 @@ async function refresh(action){
  try {if(await request(action))timer=setTimeout(()=>refresh("status"),1500);}
  catch {find("status").textContent="Gerätefenster geschlossen oder nicht erreichbar. Öffne die VastGrasp-App erneut.";find("pause").disabled=true;}
 }
-for (const action of ["retry","pause","stop"])find(action).onclick=()=>refresh(action);
+for (const action of ["retry","pause","stop","autostart"])find(action).onclick=()=>refresh(action);
+find("forget").onclick=()=>{if(confirm("Kopplung auf diesem Rechner löschen?"))refresh("forget");};
 refresh("status");
 </script></html>"""
 
@@ -66,11 +77,29 @@ class Loopback(HTTPServer):
         return sock, addr
 
 
-def desktop(environment):
+NOTES = {
+    True: "Der Client arbeitet im Hintergrund weiter, auch wenn dieser Tab geschlossen ist. Über das Startmenü öffnest du "
+          "dieses Fenster erneut. „Beenden“ stoppt die Aufträge bis zum nächsten Start.",
+    False: "Die Einrichtung läuft automatisch und richtet sich nach der Hardware dieses Rechners. "
+           "„Beenden“ stoppt die Aufträge auf diesem Gerät.",
+}
+
+
+def desktop(environment, background=False):
+    """Returns "restart" if the client must start again, for example on a new local service address."""
+    instance = startup.Instance() if startup else None
+    if instance and not instance.first:
+        instance.signal("show")  # The running client opens its own window. Its key never leaves that process.
+        instance.close()
+        return None
     controls = Controls()
+    if startup and startup.get("Paused"):
+        controls.paused.set()
+    access = {}
+    restart = threading.Event()
     lock = threading.Lock()
     state = {"link": "Geräteclient", "status": "Starte Geräteverbindung.", "retry": False,
-             "setup": "Hardware wird geprüft."}
+             "setup": "Hardware wird geprüft.", "paired": False, "note": NOTES[bool(startup)]}
     key = secrets.token_urlsafe(32)
     nonce = secrets.token_urlsafe(24)
     activity = time.monotonic()
@@ -112,7 +141,7 @@ def desktop(environment):
                 if not 0 < length <= 64 or self.headers.get("Content-Type") != "application/json":
                     raise ValueError()
                 action = json.loads(self.rfile.read(length))["action"]
-                if action not in ("status", "stop", "pause", "retry"):
+                if action not in ("status", "stop", "pause", "retry", "autostart", "forget"):
                     raise ValueError()
             except (KeyError, ValueError, TypeError):
                 return self.reply(400, "text/plain")
@@ -126,26 +155,54 @@ def desktop(environment):
                     controls.paused.clear()
                 else:
                     controls.paused.set()
+                if startup:
+                    startup.put("Paused", controls.paused.is_set())  # A pause survives a restart.
+                controls.changed.set()
+            elif action == "autostart" and startup:
+                enabled = not startup.autostart_enabled()
+                startup.put("Autostart", startup.autostart(environment, enabled))
+            elif action == "forget":
+                controls.forget.set()
                 controls.changed.set()
             elif action == "retry":
                 controls.connect.set()
                 controls.changed.set()
             with lock:
                 snapshot = dict(state, paused=controls.paused.is_set(), stopped=controls.stop.is_set(),
+                                autostart=startup.autostart_enabled() if startup else None,
                                 running=state["link"].startswith(("Verbunden", "Gekoppelt", "Verbindung wird")))
             self.reply(200, "application/json", json.dumps(snapshot).encode())
 
-    def run():
-        while not first_contact.wait(.25):
-            if controls.stop.is_set():
-                return
+    def paired(identity):
+        with lock:
+            state["paired"] = identity is not None
+            access.clear()
+            if identity:
+                access.update(origin=SITES[environment][1], token=identity["device_token"])
+        # Once paired, the worker returns with this Windows user. An explicit choice in the window wins.
+        if identity and startup and startup.get("Autostart", 1):
+            startup.autostart(environment, True)
+
+    def configure():
         def note(text):
             with lock:
                 state["setup"] = text
+        def platform():
+            with lock:
+                return dict(access)
+        if device_setup.run(note, controls.stop, platform) == "restart":
+            restart.set()
+            controls.end()
+
+    def run():
+        while not background and not first_contact.wait(.25):
+            if controls.stop.is_set():
+                return
         # Downloads continue beside pairing. A daemon thread never delays closing the app.
-        threading.Thread(target=device_setup.run, args=(note, controls.stop), daemon=True).start()
+        threading.Thread(target=configure, daemon=True).start()
         try:
-            session(environment, controls, show)
+            # A login start never opens the browser on its own. An unpaired device waits for its window.
+            session(environment, controls, show, paired=paired, idle=background)
         except Exception:
             show("Gerätebetrieb angehalten", "Prüfe den Zugang zum geschützten Gerätespeicher und starte die App erneut.", False)
 
@@ -155,9 +212,17 @@ def desktop(environment):
         thread = threading.Thread(target=run)
         thread.start()
         try:
-            open_browser("http://" + host + "/#" + key)
-            while not controls.stop.is_set() and time.monotonic() - activity < 300:
+            if not background:
+                open_browser("http://" + host + "/#" + key)
+            while not controls.stop.is_set() and (startup or time.monotonic() - activity < 300):
                 server.handle_request()
+                if instance and instance.requested("show"):
+                    open_browser("http://" + host + "/#" + key)
+                if instance and instance.requested("quit"):
+                    controls.end()
         finally:
             controls.end()
             thread.join()
+            if instance:
+                instance.close()
+    return "restart" if restart.is_set() else None

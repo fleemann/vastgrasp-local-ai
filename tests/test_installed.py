@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import os
 import secrets
 import socket
 import subprocess
@@ -90,17 +91,19 @@ class InstalledClient(unittest.TestCase):
                 return 200, {"url": ticket("put", "compute/ct_scene/ca_scene.part", json.loads(body)["size"])}
             return 200, {"received": True} if stage == "submit" else {"deadline": time.time()+60}
 
-        with serve(11434, backend), serve(0, api) as origin, tempfile.TemporaryDirectory() as folder:
+        # A free port keeps a real Ollama on this computer running and untouched.
+        with serve(0, backend) as local, serve(0, api) as origin, tempfile.TemporaryDirectory() as folder:
+            env = {**os.environ, "VG_OLLAMA_PORT": local.rsplit(":", 1)[1]}
             secret = Path(folder)/"token"
             secret.write_text(token)
             secret.chmod(0o400)
             for flag in ("--check-text-model", "--install-text-model"):
-                blocked = subprocess.run([*self.client, flag], capture_output=True)
+                blocked = subprocess.run([*self.client, flag], capture_output=True, env=env)
                 self.assertNotEqual(blocked.returncode, 0)
                 self.assertTrue(any(word in blocked.stderr for word in (b"RAM", b"Speicher")), blocked.stderr)
             self.assertEqual(ollama, [("GET", "/api/tags")]*2)
             subprocess.run([*self.client, "--own", "--once", "--profile", "cpu_scene_v1", "--local-api", origin,
-                            "--secret-file", str(secret)], check=True, timeout=30)
+                            "--secret-file", str(secret)], check=True, timeout=30, env=env)
             self.assertEqual(ollama, [("GET", "/api/tags")]*2)
             self.assertEqual([s for s in stages if s != "heartbeat"], ["next", "claim", "upload", "submit"])
             self.assertEqual(len(media), 1)

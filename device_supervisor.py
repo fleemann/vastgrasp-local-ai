@@ -15,7 +15,7 @@ from urllib.error import HTTPError
 import cpu_scene
 import compute_device
 import draft_device
-from compute_profiles import COMFY, MODEL, OLLAMA, TEXT, TEXT2, discover_models, tier_models, probe_services
+from compute_profiles import COMFY, MODEL, OLLAMA, OLLAMA_PORT, TEXT, TEXT2, discover_models, tier_models, probe_services
 from device_http import exchange
 from device_link import SITES
 from device_resources import Nvidia, allowed, cpu_scene_admitted, host_memory_cpu, Recovery
@@ -115,7 +115,7 @@ def ollama_cards(cards, cached_text):
         return cards
     # Only use specific cards if every computing PID can be accounted for and
     # the serving runner has the one installed target model resident.
-    hits = [c for c in cards if any(listener_pid(pid, 11434) for pid in c.compute-c.graphics)]
+    hits = [c for c in cards if any(listener_pid(pid, OLLAMA_PORT) for pid in c.compute-c.graphics)]
     return hits or cards
 
 
@@ -123,7 +123,7 @@ def service_pid(cards, profile, prompt, selected=None):
     if not profile:
         return None
     pids = set().union(*(g.compute - g.graphics for g in cards))
-    port = 11434 if profile in (TEXT, TEXT2) else 8188
+    port = OLLAMA_PORT if profile in (TEXT, TEXT2) else 8188
     for pid in pids:
         if listener_pid(pid, port):
             return pid
@@ -302,6 +302,8 @@ def automatic(environment, token, controls, show, *, store=None):
 
     try:
         while not controls.stop.is_set():
+            if getattr(controls, "forget", None) and controls.forget.is_set():
+                return "forgotten"
             now = time.monotonic()
             if worker:
                 worker.drain()

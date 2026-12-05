@@ -22,7 +22,9 @@ LTX = "ltx_video_v1"
 TEXT = "ollama_text_v1"
 TEXT2 = "ollama_text_v2"
 MODEL = "qwen2.5:7b"
-OLLAMA = "http://127.0.0.1:11434/api"
+# A private runtime or an isolated test backend listens on another loopback port.
+OLLAMA_PORT = int(os.environ["VG_OLLAMA_PORT"]) if re.fullmatch(r"[1-9][0-9]{3,4}", os.getenv("VG_OLLAMA_PORT", "")) else 11434
+OLLAMA = f"http://127.0.0.1:{OLLAMA_PORT}/api"
 COMFY = "http://127.0.0.1:8188"
 MIB = 1024 * 1024
 INPUT_LIMIT = 16 * MIB
