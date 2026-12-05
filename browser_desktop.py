@@ -12,11 +12,11 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import device_setup
 from compute_profiles import MODEL, TEXT
-from device_catalog import BY_ID, ENTRIES, REVISION, blocked, fits
+from device_catalog import BY_ID, BY_PROFILE, ENTRIES, REVISION, blocked, fits, lacking
 from device_choices import CPU, GPU, OLLAMA, COMFY, NAMES, Choices
 from device_desktop import Controls, session
 from device_link import SITES, open_browser
-from device_resources import START_VRAM
+from device_resources import low_memory
 from device_text import UI, language, localized
 
 # Windows keeps the worker running without its browser tab. Other systems stop with the tab.
@@ -120,6 +120,7 @@ function groups(list){
     if(item.state==="ready")tags.push(["ok",t("Installiert")]);
     if(item.state==="loading")tags.push(["todo",t("Wird eingerichtet")]);
     if(item.state==="soon")tags.push(["todo",t("Folgt")]);
+    if(item.slow&&item.state!=="soon")tags.push(["todo",t("Wenig Grafikspeicher")]);
     const line=row(item.title,[item.text,item.size].filter(Boolean).join(" · "),
      item.state==="soon"?null:toggle(item.on,!group.on,on=>refresh("item",{id:item.id,on})),tags);
     if(item.parts.length)line.firstChild.append(make("div","parts",t("Dateien")+": "+item.parts.join(", ")));
@@ -209,23 +210,24 @@ NOTES = {
 ROLES = {"flash": "schnelle Antworten", "pro": "ausführliche Antworten", "owner_tutor": "den eigenen Tutor"}
 
 
-def catalog(choices, vram, installed, offers, seen):
+def catalog(choices, vram, installed, offers, seen, ram=None):
     """Switch groups for the window and the titles of new entries.
 
     Every group lists what this computer can run, each with its own switch. What its hardware cannot run
     stands apart under "more", without a switch. vram is None until the hardware is read, installed maps
     Ollama model names to digests, offers maps platform-approved digests to (name, role).
     """
+    slow = bool(vram) and low_memory(vram) and fits(BY_PROFILE[TEXT], vram, ram)
+
     def item(entry):
         why = blocked(entry)
         ready = entry.kind == OLLAMA and MODEL in installed
         return {"id": entry.id, "title": entry.title, "text": why or entry.text, "size": f"rund {entry.size / 10**9:.0f} GB",
-                "parts": list(entry.parts), "on": choices.item(entry.id), "fresh": entry.revision > seen,
+                "parts": list(entry.parts), "on": choices.item(entry.id), "fresh": entry.revision > seen, "slow": slow,
                 "state": "soon" if why else "ready" if ready else "loading" if choices.allows(entry.profile) else ""}
 
     def beyond(entry):
-        need = (f"Braucht {math.ceil(START_VRAM[entry.profile])} GiB Grafikspeicher. Dieser Rechner hat {vram / device_setup.GIB:.0f} GiB."
-                if vram else "Braucht eine NVIDIA-Grafikkarte.")
+        need = lacking(entry, vram, ram)
         return {"id": entry.id, "title": entry.title, "text": entry.text, "size": f"rund {entry.size / 10**9:.0f} GB",
                 "parts": list(entry.parts), "need": need,
                 "fresh": entry.revision > seen}
@@ -233,18 +235,19 @@ def catalog(choices, vram, installed, offers, seen):
     def offered(digest, name, role):
         on = choices.item(digest, False)
         return {"id": digest, "title": name, "text": "Von VastGrasp freigegeben für " + ROLES.get(role, role) + ".",
-                "size": "", "parts": [], "on": on, "fresh": not choices.decided(digest),
+                "size": "", "parts": [], "on": on, "fresh": not choices.decided(digest), "slow": slow,
                 "state": "ready" if digest in installed.values() else "loading" if on and choices.allows(TEXT) else ""}
 
     groups = [{"id": CPU, "label": "Prozessor", "note": BY_ID["cpu-scenes"].text + " Braucht kein KI-Modell.",
                "on": choices.on[CPU], "switch": True, "items": [], "more": []}]
     if vram is None:
         return groups, []
-    shown = [entry for entry in ENTRIES if entry.kind != CPU and vram and fits(entry, vram)]
+    shown = [entry for entry in ENTRIES if entry.kind != CPU and vram and fits(entry, vram, ram)]
     if shown:
         groups.append({"id": GPU, "label": "Grafikkarte", "on": choices.on[GPU], "switch": True, "items": [], "more": [],
                        "note": f"NVIDIA-Karte mit {vram / device_setup.GIB:.0f} GiB. Ohne sie bleiben nur Prozessor-Aufträge."})
-    for kind, label, note in ((OLLAMA, "Textmodelle", "Laufen lokal mit Ollama."),
+    for kind, label, note in ((OLLAMA, "Textmodelle", "Laufen lokal mit Ollama." + (
+                                  " Diese Karte hält nur einen Teil des Modells, den Rest rechnet der Prozessor." if slow else "")),
                               (COMFY, "Bild und Video", "Workflows laufen lokal mit ComfyUI.")):
         items = [item(entry) for entry in shown if entry.kind == kind]
         if kind == OLLAMA and items:
@@ -278,7 +281,7 @@ def desktop(environment, background=False):
         return None
     controls = Controls()
     controls.choices = Choices(startup)
-    hardware = {"vram": None}
+    hardware = {"vram": None, "ram": None}
     installed, offers = {}, {}
     seen = REVISION
     if startup:
@@ -384,7 +387,7 @@ def desktop(environment, background=False):
                 controls.connect.set()
                 controls.changed.set()
             with lock:
-                groups, news = catalog(controls.choices, hardware["vram"], installed, offers, seen)
+                groups, news = catalog(controls.choices, hardware["vram"], installed, offers, seen, hardware["ram"])
                 snapshot = dict(localized(dict(state, groups=groups, news=news), lang),
                                 paused=controls.paused.is_set(), stopped=controls.stop.is_set(),
                                 autostart=startup.autostart_enabled() if startup else None,
@@ -420,10 +423,10 @@ def desktop(environment, background=False):
 
     def survey():
         """Hardware once, then the installed text models while this computer can run them."""
-        vram = device_setup.gpu_memory()
+        vram, ram = device_setup.gpu_memory(), device_setup.total_memory() or None
         with lock:
-            hardware["vram"] = vram
-        while TEXT in device_setup.plan(vram) and not controls.stop.is_set():
+            hardware.update(vram=vram, ram=ram)
+        while TEXT in device_setup.plan(vram, ram) and not controls.stop.is_set():
             try:
                 names = device_setup.installed_digests()
             except (OSError, ValueError, TypeError, KeyError):

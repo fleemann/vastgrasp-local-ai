@@ -12,13 +12,15 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 import tempfile
 from urllib import error, request
 import zipfile
 
 from compute_profiles import MODEL, OLLAMA, OLLAMA_PORT, TEXT, TEXT2
 from device_http import direct_open, exchange
-from device_resources import GIB, START_VRAM, Nvidia
+from device_resources import (GIB, LOW_RAM, LOW_VRAM, MIN_SPEED, START_VRAM, TEXT_PROFILES, Nvidia, low_memory, text_tier,
+                              total_memory)
 
 settings = None
 if sys.platform == "win32":
@@ -43,17 +45,25 @@ def gpu_memory():
         return 0
 
 
-def plan(vram):
-    """Profiles this hardware can be admitted for, in the order they are set up."""
-    return ["cpu_scene_v1"] + [profile for profile, gib in START_VRAM.items() if vram >= gib * GIB]
+def plan(vram, ram=None):
+    """Profiles this hardware can be admitted for, in the order they are set up. ram None skips the memory rule."""
+    return ["cpu_scene_v1"] + [profile for profile, gib in START_VRAM.items()
+                               if (text_tier(vram, ram) if profile in TEXT_PROFILES else vram >= gib * GIB)]
 
 
-def summary(vram):
-    if TEXT in plan(vram):
+def summary(vram, ram=None):
+    tier = text_tier(vram, ram)
+    if tier == "low":
+        return (f"Grafikkarte mit {vram / GIB:.0f} GiB: CPU-Szenen und Textmodelle. "
+                "Textmodelle laufen teils auf der Karte, teils auf dem Prozessor.")
+    if tier:
         return f"Grafikkarte mit {vram / GIB:.0f} GiB: CPU-Szenen und Textmodelle."
+    if low_memory(vram):
+        return (f"Grafikkarte mit {vram / GIB:.0f} GiB: Dieser Rechner rendert CPU-Szenen. "
+                f"Textmodelle brauchen mit dieser Karte {LOW_RAM + 1} GiB Arbeitsspeicher, es wird nichts heruntergeladen.")
     if vram:
         return (f"Grafikkarte mit {vram / GIB:.0f} GiB: Dieser Rechner rendert CPU-Szenen. "
-                f"Textmodelle brauchen {START_VRAM[TEXT]} GiB Grafikspeicher, es wird nichts heruntergeladen.")
+                f"Textmodelle brauchen {LOW_VRAM} GiB Grafikspeicher, es wird nichts heruntergeladen.")
     return "Keine NVIDIA-Grafikkarte erkannt: Dieser Rechner rendert CPU-Szenen, es wird nichts heruntergeladen."
 
 
@@ -224,25 +234,65 @@ def proven():
         return set()
 
 
+class TooSlow(Exception):
+    """A model answered its trial run below MIN_SPEED. It is not offered and not tried again for RETRY_SLOW."""
+
+
+RETRY_SLOW = 30 * 86400  # A new driver or a new Ollama can change the result.
+
+
+def slow_file():
+    target = trials_file()
+    return target.with_name("slow.json") if target else None
+
+
+def slow():
+    """Digest -> [tokens per second, time of the trial] for models that were too slow not long ago."""
+    try:
+        data = json.loads(slow_file().read_text(encoding="ascii"))
+        return {digest: entry for digest, entry in data.items()
+                if isinstance(entry, list) and len(entry) == 2 and 0 <= time.time() - entry[1] < RETRY_SLOW}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
 def trial(name, digest, profile, report):
-    """One short local generation. A text profile is offered only after its models answered here."""
+    """One short local generation under the limits of a real job.
+
+    A text profile is offered only after its models answered here with at least MIN_SPEED tokens per second.
+    """
     from device_models import reserves
     target = trials_file()
     if target is None or digest in proven():
         return
     if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
         raise ValueError("Unbekanntes lokales Modell.")
+    known = slow().get(digest)
+    if known:
+        raise TooSlow(f"{name} ist auf diesem Rechner zu langsam für Aufträge "
+                      f"({known[0]:.0f} statt {MIN_SPEED} Token pro Sekunde) und wird nicht angeboten.")
     reason = reserves(profile)
     if reason:
         raise RuntimeError(reason.replace("Der Modelldownload", "Der Probelauf"))
     report(f"Probelauf mit {name}.")
-    reply = exchange(OLLAMA + "/chat", {"model": name, "stream": False, "keep_alive": 0,
-                                         "messages": [{"role": "user", "content": "Antworte mit einem Wort: bereit."}],
-                                         "options": {"num_predict": 16, "num_ctx": 2048}}, timeout=900, limit=1024**2)
+    # The context and thread limits of a job decide how much of the model the card holds and how fast it answers.
+    options = {"num_predict": 48, "num_ctx": 32768 if profile == TEXT else 8192, "num_thread": 2, "num_batch": 128}
+    reply = exchange(OLLAMA + "/chat", {"model": name, "stream": False, "keep_alive": 0, "options": options,
+                                         "messages": [{"role": "user", "content": "Zähle von 1 bis 30."}]},
+                     timeout=900, limit=1024**2)
     if reply.get("done") is not True or type(reply.get("eval_count")) is not int or reply["eval_count"] < 1:
         raise RuntimeError(f"Der Probelauf mit {name} lieferte keine Antwort.")
     if installed_digests().get(name) != digest:
         raise ValueError("Das Modell hat sich während des Probelaufs geändert.")
+    spent = reply.get("eval_duration")
+    if type(spent) is int and spent > 0 and reply["eval_count"] * 1e9 / spent < MIN_SPEED:
+        speed = reply["eval_count"] * 1e9 / spent
+        staged = slow_file().with_suffix(".tmp")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        staged.write_text(json.dumps(dict(slow(), **{digest: [round(speed, 1), int(time.time())]})), encoding="ascii")
+        os.replace(staged, slow_file())
+        raise TooSlow(f"{name} ist auf diesem Rechner zu langsam für Aufträge "
+                      f"({speed:.0f} statt {MIN_SPEED} Token pro Sekunde) und wird nicht angeboten.")
     target.parent.mkdir(parents=True, exist_ok=True)
     staged = target.with_suffix(".tmp")
     staged.write_text(json.dumps(sorted(proven() | {digest})), encoding="ascii")
@@ -348,9 +398,9 @@ def run(report, stop, platform=None, allowed=None, consent=None, offer=None):
     consent and offer are passed on to approved_models.
     """
     from device_models import text_model
-    vram = gpu_memory()
-    report(summary(vram))
-    if TEXT not in plan(vram):
+    vram, ram = gpu_memory(), total_memory() or None
+    report(summary(vram, ram))
+    if TEXT not in plan(vram, ram):
         return None
     legacy = False
     approved = platform is None
@@ -393,6 +443,9 @@ def run(report, stop, platform=None, allowed=None, consent=None, offer=None):
             if approved:
                 stop.wait(5)  # The built-in model is switched off in the device window.
                 continue
+        except TooSlow as exc:  # Measured on this computer. Nothing changes by trying again today.
+            report(str(exc))
+            return None
         except RuntimeError as exc:  # Reserves are busy right now. The same check runs again later.
             report(str(exc) + " Die Einrichtung versucht es automatisch erneut.")
         except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):

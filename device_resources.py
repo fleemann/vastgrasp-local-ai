@@ -12,6 +12,88 @@ import time
 GIB = 1024**3
 # Headroom at admission includes a working allowance for a cold model.
 START_VRAM = {"ollama_text_v1": 8, "ollama_text_v2": 8, "flux_image_v1": 10, "ltx_video_v1": 22.25}
+# Which card is worth it for text models.
+#
+# A card below START_VRAM holds only part of a model; Ollama computes the rest on the CPU. Every token then
+# passes through the CPU layers, so the split is only faster than the CPU alone when nearly the whole model
+# sits on the card. Measured on 2026-12-06 with qwen2.5:7b (5.7 GiB at a context of 4096, 9.0 GiB at 32768)
+# on a GTX 1050 Ti with 4 GiB and a six-core CPU: 0.8 to 2.3 tokens per second split, 3.5 to 4.8 on the
+# CPU alone. Below LOW_VRAM nothing is set up. From LOW_VRAM on, a card takes most of the model, and the
+# computer needs LOW_RAM of memory so the CPU share never squeezes its owner. Whatever the card, a text
+# model is only offered after its trial run reached MIN_SPEED under the limits of a real job.
+# Media graphs have no such mode here.
+LOW_VRAM = 6
+LOW_RAM = 15   # Computers sold with 16 GiB report a little less.
+MIN_SPEED = 6  # Tokens per second. The CPU alone stays below it, a card that holds the model is far above.
+TEXT_PROFILES = ("ollama_text_v1", "ollama_text_v2")
+
+
+def low_memory(total):
+    """Whether a card of this size in bytes runs text models partly on the CPU."""
+    return LOW_VRAM * GIB <= total < START_VRAM["ollama_text_v1"] * GIB
+
+
+def text_tier(vram, ram=None):
+    """"full", "low" or "" for a card and a computer of these sizes in bytes. ram None skips the memory rule."""
+    if vram >= START_VRAM["ollama_text_v1"] * GIB:
+        return "full"
+    return "low" if low_memory(vram) and (ram is None or ram >= LOW_RAM * GIB) else ""
+
+
+class MemoryTotal(C.Structure):
+    _fields_ = [("length", C.c_ulong), ("load", C.c_ulong)] + [(name, C.c_ulonglong) for name in (
+        "total", "available", "page_total", "page_available", "virtual_total", "virtual_available", "extended")]
+
+
+def total_memory():
+    """Installed memory in bytes, 0 where the system does not say."""
+    try:
+        if sys.platform == "win32":
+            status = MemoryTotal(length=C.sizeof(MemoryTotal))
+            return status.total if C.windll.kernel32.GlobalMemoryStatusEx(C.byref(status)) else 0
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (OSError, ValueError, AttributeError):
+        return 0
+
+
+def text_floor(total):
+    """Free graphics memory in bytes a text model needs at admission on a card of this size."""
+    return max(2 * GIB, total - GIB) if low_memory(total) else START_VRAM["ollama_text_v1"] * GIB
+
+
+class PowerStatus(C.Structure):
+    _fields_ = [("line", C.c_ubyte), ("flag", C.c_ubyte), ("percent", C.c_ubyte), ("saver", C.c_ubyte),
+                ("life", C.c_ulong), ("full", C.c_ulong)]
+
+
+_battery = {"at": -60.0, "value": False}
+
+
+def on_battery():
+    """Whether this computer draws from its battery right now. False for a desktop and where the system does not say.
+
+    Jobs for others run only on mains power, so nobody's battery drains faster on the way.
+    """
+    try:
+        if sys.platform == "win32":
+            status = PowerStatus()
+            return bool(C.windll.kernel32.GetSystemPowerStatus(C.byref(status))) and status.line == 0
+        if sys.platform == "darwin":
+            if time.monotonic() - _battery["at"] >= 15:  # pmset is a process start. Ask it rarely.
+                import subprocess
+                out = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True, timeout=3).stdout
+                _battery.update(at=time.monotonic(), value="Battery Power" in out.split("\n")[0])
+            return _battery["value"]
+        for supply in Path("/sys/class/power_supply").iterdir():
+            # A mouse or headset reports its own battery with the scope "Device".
+            scope = supply / "scope"
+            if ((supply / "type").read_text().strip() == "Battery"
+                    and not (scope.exists() and scope.read_text().strip() == "Device")
+                    and (supply / "status").read_text().strip() == "Discharging"):
+                return True
+        return False
+    except (OSError, ValueError, AttributeError, IndexError):
+        return False
 
 
 def pressure(path):
@@ -196,7 +278,9 @@ def allowed(host, gpus, active=False, service_pid=None, cached_text=0):
     profiles = []
     for profile, gib in START_VRAM.items():
         minimum = gib*GIB
-        if len(gpus) == 1 and profile in ("ollama_text_v1", "ollama_text_v2"):
+        if profile in TEXT_PROFILES:
+            minimum = text_floor(min(g.total for g in gpus))
+        if len(gpus) == 1 and profile in TEXT_PROFILES:
             minimum = max(2*GIB, minimum-cached_text)
         if free >= (2*GIB if active else minimum):
             profiles.append(profile)

@@ -68,7 +68,7 @@ def build(output, *, production):
     if translated.stdout.strip() == b"1" or tool_output("/usr/bin/uname", "-m").strip() != arch:
         raise RuntimeError("Use a native build process")
     signing = identities() if production else None
-    version = os.environ.get("VASTGRASP_VERSION", "1.9.0")
+    version = os.environ.get("VASTGRASP_VERSION", "1.10.0")
     if not re.fullmatch(r"[0-9]+(\.[0-9]+){2}", version):
         raise ValueError("Expected a three-part package version")
     with tempfile.TemporaryDirectory() as tmp:

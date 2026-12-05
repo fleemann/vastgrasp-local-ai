@@ -17,6 +17,8 @@ from device_choices import COMFY, CPU, GPU, OLLAMA, Choices
 from device_desktop import Controls
 
 SCENE = supervisor.cpu_scene.PROFILE
+# The test computer may be a laptop on its battery. Each test states the power source it means.
+supervisor.on_battery = device_models.on_battery = lambda: False
 TOKEN = "dev_" + "a" * 40
 
 
@@ -76,16 +78,44 @@ class Switches(unittest.TestCase):
         self.assertEqual([g["id"] for g in groups(None)], ["cpu"])  # Hardware not read yet.
         self.assertEqual(ids(0), [("cpu", [])])
         self.assertEqual(ids(4 * G), [("cpu", [])])
+        # A 6 GiB card runs text models partly on the processor, and the window says so.
+        self.assertEqual(ids(6 * G), [("cpu", []), ("gpu", []), ("ollama", ["qwen2.5-7b"])])
+        self.assertTrue(groups(6 * G)[2]["items"][0]["slow"])
+        self.assertFalse(groups(8 * G)[2]["items"][0]["slow"])
+        small = window.catalog(Choices(), 6 * G, {}, {}, 1, 8 * G)[0]  # The same card in a computer with 8 GiB.
+        self.assertEqual([(g["id"], g["switch"]) for g in small], [("cpu", True), ("ollama", False), ("comfy", False)])
+        self.assertEqual(small[1]["more"][0]["need"], "Braucht mit dieser Karte 16 GiB Arbeitsspeicher. Dieser Rechner hat 8 GiB.")
         # Text models and workflows are always listed. What does not fit has no switch and names what it needs.
         beyond = lambda vram: [(g["id"], [(i["id"], i["need"]) for i in g["more"]]) for g in groups(vram)[1:]]
         self.assertEqual(beyond(0), [("ollama", [("qwen2.5-7b", "Braucht eine NVIDIA-Grafikkarte.")]),
                                      ("comfy", [(i, "Braucht eine NVIDIA-Grafikkarte.") for i in ("flux2-klein-4b", "ltx-2.5")])])
-        self.assertEqual(beyond(4 * G)[0][1], [("qwen2.5-7b", "Braucht 8 GiB Grafikspeicher. Dieser Rechner hat 4 GiB.")])
+        self.assertEqual(beyond(4 * G)[0][1], [("qwen2.5-7b", "Braucht 6 GiB Grafikspeicher. Dieser Rechner hat 4 GiB.")])
+        self.assertEqual(beyond(4 * G)[-1][1][0], ("flux2-klein-4b", "Braucht 10 GiB Grafikspeicher. Dieser Rechner hat 4 GiB."))
         self.assertEqual(beyond(12 * G)[-1], ("comfy", [("ltx-2.5", "Braucht 23 GiB Grafikspeicher. Dieser Rechner hat 12 GiB.")]))
         self.assertFalse(any("on" in i for g in groups(4 * G) for i in g["more"]))
         self.assertEqual(ids(8 * G), [("cpu", []), ("gpu", []), ("ollama", ["qwen2.5-7b"])])
         self.assertEqual(ids(12 * G), [("cpu", []), ("gpu", []), ("ollama", ["qwen2.5-7b"]), ("comfy", ["flux2-klein-4b"])])
         self.assertEqual(ids(24 * G)[-1], ("comfy", ["flux2-klein-4b", "ltx-2.5"]))
+
+    def test_small_card_is_admitted_with_its_own_floor(self):
+        G = setup.GIB
+        host = (6 * G, 0, 0)
+        card = lambda total, free: guard.GPU(free, 45, 0, frozenset(), frozenset(), {}, total=total)
+        text = lambda total, free, **more: "ollama_text_v1" in guard.allowed(host, [card(total, free)], **more)[0]
+        self.assertTrue(text(6 * G, 5 * G))        # A 6 GiB card with 5 GiB free takes most of the model.
+        self.assertFalse(text(6 * G, 5 * G - 1))   # Another program holds too much of it.
+        self.assertFalse(text(4 * G, 4 * G))       # Too small: slower than the CPU alone.
+        self.assertFalse(text(12 * G, 7 * G))      # A full card keeps its floor of 8 GiB.
+        self.assertTrue(text(12 * G, 8 * G))
+        self.assertTrue(text(6 * G, 2 * G, cached_text=3 * G))  # The loaded model counts as reusable.
+        self.assertNotIn("flux_image_v1", guard.allowed(host, [card(6 * G, 6 * G)])[0])
+        # Download and trial run wait for 6 GiB of memory on such a card, for 8 GiB on a full one.
+        for total, free, expected in ((6 * G, 7 * G, ""), (6 * G, 5 * G, "6 GiB"), (12 * G, 7 * G, "8 GiB")):
+            with patch.object(device_models, "host_memory_cpu", return_value=(free, 0, 0)), \
+                 patch.object(device_models, "Nvidia", return_value=type("N", (), {"sample": lambda self: [card(total, total)]})()), \
+                 patch.object(device_models, "model_space", return_value=50 * G):
+                reason = device_models.reserves()
+            self.assertTrue(expected in reason and bool(expected) == bool(reason), reason)
 
     def test_window_states_and_news(self):
         G = setup.GIB
@@ -162,6 +192,32 @@ class Switches(unittest.TestCase):
              patch.object(supervisor, "Worker", side_effect=start):
             supervisor.automatic("staging", TOKEN, controls, lambda link, status: states.append((clock[0], status)))
         return offers, states
+
+    def test_jobs_run_only_on_mains_power(self):
+        controls = Controls()
+        battery = [True]
+        with patch.object(supervisor, "on_battery", lambda: battery[0]):
+            offers, states = self.supervise(controls, [SCENE], {20: lambda: battery.__setitem__(0, False), 80: controls.end})
+        self.assertEqual([profiles for _, profiles in offers], [[SCENE]])
+        self.assertGreater(offers[0][0], 20)  # Offered only after the charger is back.
+        self.assertTrue(all("Akkubetrieb" in status for second, status in states if second < 20))
+        with patch.object(device_models, "on_battery", lambda: True):
+            self.assertIn("Netzteil", device_models.reserves())
+        # The reading itself: a bool on every system, and the Linux rule on a made-up power supply folder.
+        self.assertIs(type(guard.on_battery()), bool)
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder, patch.object(guard.sys, "platform", "linux"), \
+             patch.object(guard, "Path", lambda *_: Path(folder)):
+            def supply(name, kind, **more):
+                (Path(folder) / name).mkdir(exist_ok=True)
+                for key, value in dict(more, type=kind).items():
+                    (Path(folder) / name / key).write_text(value + "\n")
+            supply("AC", "Mains", online="1")
+            supply("BAT0", "Battery", status="Charging")
+            supply("mouse", "Battery", status="Discharging", scope="Device")
+            self.assertFalse(guard.on_battery())
+            supply("BAT0", "Battery", status="Discharging")
+            self.assertTrue(guard.on_battery())
 
     def test_supervisor_offers_nothing_that_is_switched_off(self):
         controls = Controls()

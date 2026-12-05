@@ -9,7 +9,7 @@ from urllib import error, request
 
 from compute_profiles import MODEL, OLLAMA
 from device_http import direct_open, exchange
-from device_resources import GIB, Nvidia, allowed, host_memory_cpu
+from device_resources import GIB, Nvidia, allowed, host_memory_cpu, low_memory, on_battery
 
 
 def blob_visible(digest):
@@ -92,10 +92,15 @@ def preflight():
 def reserves(profile="ollama_text_v1"):
     """Reason why a model download for this profile has to wait, or an empty string."""
     try:
+        if on_battery():
+            return "Der Modelldownload wartet auf das Netzteil."
         host = host_memory_cpu()
-        if host[0] < 8 * GIB:
-            return "Der Modelldownload benötigt 8 GiB verfügbaren RAM."
-        profiles, why = allowed(host, Nvidia().sample())
+        cards = Nvidia().sample()
+        # A card that holds most of the model leaves up to 4 GiB of it to the CPU.
+        need = 6 if cards and low_memory(min(card.total for card in cards)) else 8
+        if host[0] < need * GIB:
+            return f"Der Modelldownload benötigt {need} GiB verfügbaren RAM."
+        profiles, why = allowed(host, cards)
         if profile not in profiles:
             return "Der Modelldownload wartet auf GPU- und Systemreserven: " + why
         free = model_space()

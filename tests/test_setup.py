@@ -33,8 +33,19 @@ def collect(vram, **patches):
 class Setup(unittest.TestCase):
     def test_plan_follows_graphics_memory(self):
         self.assertEqual(setup.plan(0), ["cpu_scene_v1"])
-        self.assertEqual(setup.plan(4 * GIB), ["cpu_scene_v1"])
-        self.assertEqual(setup.plan(8 * GIB), ["cpu_scene_v1", "ollama_text_v1", "ollama_text_v2"])
+        text = ["cpu_scene_v1", "ollama_text_v1", "ollama_text_v2"]
+        # Below 6 GiB a card is not worth it: the split with the CPU was measured slower than the CPU alone.
+        self.assertEqual(setup.plan(4 * GIB, 32 * GIB), ["cpu_scene_v1"])
+        self.assertIn("brauchen 6 GiB Grafikspeicher, es wird nichts heruntergeladen", setup.summary(4 * GIB, 32 * GIB))
+        # From 6 GiB on it holds most of the model, if the computer has the memory for the rest.
+        self.assertEqual(setup.plan(6 * GIB, int(15.7 * GIB)), text)
+        self.assertEqual(setup.plan(6 * GIB, 8 * GIB), ["cpu_scene_v1"])
+        self.assertIn("teils auf dem Prozessor", setup.summary(6 * GIB, 16 * GIB))
+        self.assertIn("brauchen mit dieser Karte 16 GiB Arbeitsspeicher", setup.summary(6 * GIB, 8 * GIB))
+        # A full card needs no extra memory. Media graphs keep their own floor.
+        self.assertEqual(setup.plan(8 * GIB, 8 * GIB), text)
+        self.assertNotIn("teils auf dem Prozessor", setup.summary(12 * GIB))
+        self.assertGreater(setup.total_memory(), GIB)
         self.assertIn("ltx_video_v1", setup.plan(24 * GIB))
 
     def test_small_computer_downloads_nothing(self):
@@ -171,6 +182,41 @@ class ApprovedModels(unittest.TestCase):
         self.assertEqual([body["model"] for kind, body in calls if kind == "chat"], ["own"])
         with self.assertRaises(RuntimeError):
             self.pull(self.reply(), self.GOOD, tags={"own": self.GOOD}, answer={"done": True, "eval_count": 0})
+
+    def test_trial_run_measures_speed_under_job_limits(self):
+        calls, lines = [], []
+        answer = {"done": True, "eval_count": 48, "eval_duration": 12 * 10**9}  # 4 tokens per second
+        def exchange(url, body=None, token=None, timeout=0, limit=0):
+            calls.append(body)
+            return dict(answer)
+        with tempfile.TemporaryDirectory() as folder, patch.object(setup, "exchange", exchange), \
+             patch.object(setup, "trials_file", return_value=Path(folder) / "trials.json"), \
+             patch.object(setup, "installed_digests", return_value={"m": self.GOOD, "n": self.OTHER}), \
+             patch.object(device_models, "reserves", return_value=""):
+            with self.assertRaises(setup.TooSlow) as failed:
+                setup.trial("m", self.GOOD, setup.TEXT, lines.append)
+            self.assertIn("4 statt 6 Token pro Sekunde", str(failed.exception))
+            # The limits of a job: its context, two threads. They decide how much of the model the card holds.
+            self.assertEqual(calls[0]["options"], {"num_predict": 48, "num_ctx": 32768, "num_thread": 2, "num_batch": 128})
+            self.assertEqual(setup.proven(), set())
+            # Not measured again for a month, also after a restart. Then a new driver gets its chance.
+            with self.assertRaises(setup.TooSlow):
+                setup.trial("m", self.GOOD, setup.TEXT, lines.append)
+            self.assertEqual(len(calls), 1)
+            with patch.object(setup.time, "time", return_value=setup.time.time() + setup.RETRY_SLOW + 1):
+                self.assertEqual(setup.slow(), {})
+            # A model that answers fast enough is proven, with the context of its own profile.
+            answer["eval_duration"] = 2 * 10**9
+            setup.trial("n", self.OTHER, setup.TEXT2, lines.append)
+            self.assertEqual((setup.proven(), calls[-1]["options"]["num_ctx"]), ({self.OTHER}, 8192))
+            # The setup reports the measurement and ends instead of trying again every minute.
+            stop = threading.Event()
+            with patch.object(setup, "gpu_memory", return_value=12 * GIB), patch.object(setup, "private_mode", return_value=False), \
+                 patch.object(setup, "ollama_running", return_value=True), patch.object(device_models, "text_model", return_value="ok"), \
+                 patch.object(setup, "installed_digests", return_value={setup.MODEL: self.GOOD}), \
+                 patch.object(stop, "wait", side_effect=AssertionError("no retry")):
+                self.assertIsNone(setup.run(lines.append, stop))
+            self.assertIn("zu langsam", lines[-1])
 
     def test_profiles_wait_for_the_trial_run(self):
         selected = {"flash": ("qwen3:8b", self.GOOD), "pro": ("big", self.OTHER)}

@@ -148,6 +148,68 @@ Die vollständigen Revisionen und Prüfsummen stehen in `device_media.ARTIFACTS`
 
 **FLUX-Quellen ohne Anmeldung.** Alle drei Adressen aus `device_media.ARTIFACTS` antworten ohne Zugangsdaten mit HTTP 206 auf eine `Range`-Anfrage, die gemeldete Gesamtgröße stimmt mit dem Manifest überein. Die LTX-Adresse antwortet mit 401.
 
+## Rückmeldung von Claude zu 1.10.0
+
+Vorgaben des Besitzers (06.12.2026): Wenig Grafikspeicher nutzen, wenn es sich lohnt, und im Client genau festlegen, bei welchen Karten und wie viel Arbeitsspeicher das der Fall ist. Auf Laptops Aufträge nur am Netzteil. Niemand soll seinen Rechner wegen VastGrasp nur noch eingeschränkt nutzen können. Nicht alles ist testbar: recherchieren, bewerten, umsetzen.
+
+### Messung auf dem Testrechner
+
+GTX 1050 Ti Max-Q mit 4 GiB, i7-8750H (6 Kerne), 15,7 GiB RAM, Treiber 528.79, Ollama 0.5.7, `qwen2.5:7b` (Q4_K_M), je 160 Token Ausgabe, Modell vor jedem Lauf entladen. Der Rechner war dabei normal in Benutzung (3,7 bis 4 GiB RAM frei).
+
+| Lauf | Token/s | Speicher gesamt | davon Karte |
+|---|---|---|---|
+| Kontext 4096, nur CPU, 12 Threads | 3,5 | 4,9 GiB | 0 |
+| Kontext 4096, nur CPU, 6 Threads | 4,8 | 4,9 GiB | 0 |
+| Kontext 4096, nur CPU, 2 Threads | 3,6 | 4,9 GiB | 0 |
+| Kontext 4096, Aufteilung durch Ollama | 0,8 | 5,7 GiB | 3,2 GiB |
+| Kontext 4096, Aufteilung durch Ollama, 2 Threads | 1,6 | 5,7 GiB | 3,2 GiB |
+| Kontext 4096, 20 von 29 Schichten auf der Karte, 6 Threads | 3,9 | 5,7 GiB | 3,2 GiB |
+| Kontext 4096, 20 von 29 Schichten, 2 Threads | 2,6 | 5,7 GiB | 3,2 GiB |
+| Kontext 4096, 12 von 29 Schichten, 6 Threads | 2,7 | 5,3 GiB | 2,9 GiB |
+| Kontext 32768 (wie ein V1-Auftrag), nur CPU | 4,5 | 10,9 GiB | 0 |
+| Kontext 32768, Aufteilung durch Ollama | 2,3 | 9,0 GiB | 3,1 GiB |
+| Kontext 32768, Aufteilung durch Ollama, 2 Threads | 1,7 | 9,0 GiB | 3,1 GiB |
+
+Ergebnis: Auf dieser Karte ist jede Aufteilung langsamer als die CPU allein. Das deckt sich mit der Recherche: Bei einer Aufteilung läuft jedes Token durch die CPU-Schichten, die langsamste Stufe bestimmt das Tempo; schneller als die CPU wird es erst, wenn fast das ganze Modell auf der Karte liegt. Die Messung ist ein einzelner Rechner mit altem Treiber und altem Ollama, keine Messreihe. Quellen: Ollama-Dokumentation zu GPUs (`docs.ollama.com/gpu`, verlangt Treiber 550, für GTX-10-Karten 570), Diskussion `ggml-org/llama.cpp#12126`, Erfahrungsberichte zu Windows „Sysmem Fallback“ (Treiber ab 536.40 lagern überlaufenden Grafikspeicher in den RAM aus, was um eine Größenordnung langsamer ist).
+
+Ein V1-Auftrag belegt mit seinem festen Kontext von 32768 rund 9 GiB. Das passt auch auf eine 8-GiB-Karte nicht ganz.
+
+### Regel: welche Karte lohnt sich (`device_resources`)
+
+| Karte | Arbeitsspeicher | Textmodelle |
+|---|---|---|
+| unter 6 GiB (`LOW_VRAM`) | egal | nein, nichts wird geladen |
+| 6 bis unter 8 GiB | unter 15 GiB (`LOW_RAM`, also Rechner mit weniger als 16 GiB) | nein, nichts wird geladen |
+| 6 bis unter 8 GiB | ab 16 GiB | ja, teils Karte, teils CPU, wenn der Probelauf besteht |
+| ab 8 GiB | egal | ja wie bisher, wenn der Probelauf besteht |
+
+- **Probelauf misst jetzt das Tempo (`device_setup.trial`).** Er läuft unter den Grenzen eines echten Auftrags (Kontext 32768 für `ollama_text_v1`, 8192 für `ollama_text_v2`, 2 Threads) und verlangt mindestens 6 Token pro Sekunde (`MIN_SPEED`). Darunter wird das Profil nicht angeboten, das Fenster nennt den Messwert, und die Einrichtung endet statt jede Minute neu zu versuchen. Das Ergebnis steht in `slow.json` neben `trials.json` und gilt 30 Tage, damit ein neuer Treiber eine neue Chance bekommt. Das gilt für jede Kartengröße: Auch eine 8-GiB-Karte mit zu altem Treiber fällt so heraus.
+- **Reserven auf einer 6-GiB-Karte.** Annahme ab 5 GiB freiem Grafikspeicher (Karte minus 1 GiB, `text_floor`); Download und Probelauf ab 6 GiB verfügbarem RAM statt 8.
+- **Schutz des Besitzers bleibt unverändert:** 2 Threads je Textauftrag, RAM-Reserve, CPU-Druck, GPU-Fremdlast und Temperatur beenden oder verhindern Aufträge wie bisher.
+- **Bild und Video** haben keine solche Stufe. Es gibt unter Windows weiter keine ComfyUI-Laufzeit; `--lowvram` ist damit nicht bewertet.
+
+Die Schwellen 6 GiB, 16 GiB und 6 Token/s sind aus einer Messung, der Speicherrechnung (5,7 GiB bei kleinem Kontext) und der Recherche abgeleitet. Eine 6- oder 8-GiB-Karte wurde nicht gemessen; dort entscheidet der Probelauf auf dem jeweiligen Rechner.
+
+### Nur am Netzteil (`device_resources.on_battery`)
+
+Im Akkubetrieb nimmt der Client keine Aufträge an und beendet einen laufenden; das Fenster zeigt „Akkubetrieb: Aufträge laufen nur am Netzteil“. Download und Probelauf warten ebenfalls. Windows: `GetSystemPowerStatus`. Linux: eine entladende Systembatterie unter `/sys/class/power_supply` (Batterien von Maus oder Headset zählen nicht). macOS: `pmset -g batt`. Ein Rechner ohne Batterie oder ohne Auskunft gilt als am Netz.
+
+### Folge für den Testrechner
+
+Mit 4 GiB bleibt er bei CPU-Szenen. Das Fenster zeigt Qwen 2.5 7B unter „Nicht für diesen Rechner“ mit „Braucht 6 GiB Grafikspeicher. Dieser Rechner hat 4 GiB.“. Das für die Messung geladene `qwen2.5:7b` ist wieder gelöscht.
+
+### Nachweise
+
+- Windows, entpacktes Paket 1.10.0: `--check`, `test_windows_cpu` 8/8, `test_native_desktop` 4/4, `test_setup` 17/17, `test_disconnect` 6/6, `test_media` 5/5, `test_choices` 13/13, `test_text` 4/4, `native_pairing`, `native_acceptance` bestanden.
+- WSL: 103 Tests, wie zuvor nur die zwei bekannten Gtk-Fehler und der `start.sh`-Zeilenenden-Fehler dieses Windows-Checkouts.
+- Neu geprüft durch Tests: Kartenregel mit und ohne RAM, Tempomessung im Probelauf samt 30-Tage-Sperre, Akkubetrieb im Supervisor und die Linux-Auswertung an einem nachgebauten `power_supply`-Ordner.
+
+### Nicht geprüft
+
+- Akkubetrieb am echten Gerät (Netzteil ziehen) und unter macOS.
+- Eine 6- oder 8-GiB-Karte. Der Probelauf mit Tempomessung lief nur gegen Testantworten.
+- Ob Plattform-Aufträge auf einer 6-GiB-Karte innerhalb ihrer Zeitlimits fertig werden.
+
 ## Rückmeldung von Claude zu 1.9.0
 
 Rückmeldung des Besitzers zu 1.8.0 (05.12.2026): Auf dem Testrechner (4 GiB Grafikspeicher) fehlt das Menü für Ollama und ComfyUI ganz. Offen war außerdem, ob das Fenster der Systemsprache folgt, und ob Ollama und ComfyUI mit wenig Grafikspeicher nicht schneller liefen als nur auf der CPU.
@@ -166,7 +228,7 @@ Ja: Ollama lagert von sich aus so viele Schichten auf die Grafikkarte aus, wie h
 2. `device_models.reserves` verlangt für Download und Probelauf 8 GiB verfügbaren RAM. Der Testrechner hat 15,7 GiB, davon im Alltag rund 5 GiB frei.
 3. Aufträge nach `ollama_text_v2` laufen mit `num_thread=2`, damit der Rechner bedienbar bleibt. Mit Teil-Auslagerung trägt die CPU den Rest des Modells; mit zwei Threads wird das sehr langsam.
 
-Eine Stufe „wenig Grafikspeicher“ ist deshalb eine Entscheidung für Plattform und Client zusammen: Die Plattform muss wissen, dass dieses Gerät langsam ist (Zeitlimits, Zuteilung), und der Client braucht dafür eigene Reserven. Messwerte vom Testrechner (`qwen2.5:7b`, 4 GiB) stehen unter „Nachweise“, sobald der Download durch ist.
+Eine Stufe „wenig Grafikspeicher“ ist deshalb eine Entscheidung für Plattform und Client zusammen: Die Plattform muss wissen, dass dieses Gerät langsam ist (Zeitlimits, Zuteilung), und der Client braucht dafür eigene Reserven. Messwerte und die daraus abgeleitete Regel stehen unter „Rückmeldung von Claude zu 1.10.0“.
 
 ### Nachweise
 

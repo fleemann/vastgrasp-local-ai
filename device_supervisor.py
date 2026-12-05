@@ -18,7 +18,7 @@ import draft_device
 from compute_profiles import COMFY, MODEL, OLLAMA, OLLAMA_PORT, TEXT, TEXT2, discover_models, tier_models, probe_services
 from device_http import exchange
 from device_link import SITES
-from device_resources import Nvidia, allowed, cpu_scene_admitted, host_memory_cpu, Recovery
+from device_resources import Nvidia, allowed, cpu_scene_admitted, host_memory_cpu, on_battery, Recovery
 
 
 def do_work(send, parent, origin, token, profiles, models):
@@ -342,6 +342,8 @@ def automatic(environment, token, controls, show, *, store=None):
             permits = []
             if controls.paused.is_set():
                 reason = "Manuell pausiert"
+            elif on_battery():
+                reason = "Akkubetrieb: Aufträge laufen nur am Netzteil"
             elif found and not profiles:
                 reason = "Ressourcen dafür sind im Gerätefenster abgeschaltet"
             elif not profiles:

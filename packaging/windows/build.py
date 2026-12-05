@@ -11,7 +11,7 @@ import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 FFMPEG_ZIP = "ffmpeg-9.1-essentials_build.zip"
 FFMPEG_ZIP_SHA256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
 ENCODER = "ffmpeg-9.1-essentials_build/bin/ffmpeg.exe"

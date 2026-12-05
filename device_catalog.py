@@ -5,12 +5,13 @@ computer. It can only refer to an entry of this catalog or to the digest of an O
 the owner switches each of them in the device window. New entries arrive with a signed installer.
 """
 from dataclasses import dataclass
+import math
 
 import cpu_scene
 from compute_profiles import FLUX, LTX, MODEL, TEXT
 from device_choices import COMFY, CPU, OLLAMA
 import device_media
-from device_resources import GIB, START_VRAM
+from device_resources import GIB, LOW_RAM, LOW_VRAM, START_VRAM, TEXT_PROFILES, low_memory, text_tier
 
 REVISION = 1  # Raise with every release that adds an entry. The window marks newer entries as new.
 
@@ -44,9 +45,24 @@ BY_ID = {entry.id: entry for entry in ENTRIES}
 BY_PROFILE = {entry.profile: entry for entry in ENTRIES}
 
 
-def fits(entry, vram):
-    """Whether this computer's graphics memory in bytes admits the entry."""
-    return vram >= START_VRAM.get(entry.profile, 0) * GIB
+def needs(entry):
+    """Graphics memory in GiB from which the entry is set up."""
+    return LOW_VRAM if entry.profile in TEXT_PROFILES else START_VRAM.get(entry.profile, 0)
+
+
+def fits(entry, vram, ram=None):
+    """Whether this computer's graphics memory and memory in bytes admit the entry. ram None skips the memory rule."""
+    return bool(text_tier(vram, ram)) if entry.profile in TEXT_PROFILES else vram >= needs(entry) * GIB
+
+
+def lacking(entry, vram, ram=None):
+    """What an entry that does not fit needs, as a sentence for the window."""
+    if not vram:
+        return "Braucht eine NVIDIA-Grafikkarte."
+    if entry.profile in TEXT_PROFILES and low_memory(vram):
+        return (f"Braucht mit dieser Karte {LOW_RAM + 1} GiB Arbeitsspeicher. "
+                f"Dieser Rechner hat {round((ram or 0) / GIB)} GiB.")
+    return f"Braucht {math.ceil(needs(entry))} GiB Grafikspeicher. Dieser Rechner hat {vram / GIB:.0f} GiB."
 
 
 def blocked(entry):
