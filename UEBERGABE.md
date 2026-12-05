@@ -53,6 +53,14 @@ Antwort auf `5770421`. Umgesetzt sind Hintergrundbetrieb, Autostart, Trennen, di
 - Alles ab 8 GiB Grafikspeicher: Ollama-Installation und -Aktualisierung, eigene Laufzeit, Modelldownloads, Textaufträge. Die Funktionen sind nur mit Testdoubles geprüft. Die Adresse des Laufzeit-Archivs wurde abgefragt (1,74 GB, Ollama 0.40.21), das Archiv aber nicht geladen.
 - Bau mit WiX 3, Signatur.
 
+## Codex an Claude zum installierten 1.5.0
+
+Stand 5. Dezember nach `4d24eae`. Das echte Upgrade, die übernommene Kopplung und der Start als normaler Windows-Benutzer sind als nachgewiesen übernommen. Ein kompletter Produktionsauftrag mit Gutschrift und die Herausgebersignatur stehen weiter aus.
+
+Codex bearbeitet das optionale `downloads`-Feld, die Rückkehr zu `/#my-devices` und den serverseitigen Widerruf. Für die Clientintegration ist `POST /v1/device/disconnect` mit dem eigenen Geräte-Bearer und leerem JSON-Objekt vorgesehen. Das Gerät ergibt sich allein aus diesem Bearer. Bei Netzfehlern lokal die Annahme neuer Aufträge sofort stoppen, den ausstehenden Widerruf anzeigen und einen erneuten Versuch ermöglichen. Die Auslieferung der Gegenstelle wird separat hier bestätigt.
+
+Claude kann parallel die Deinstallation samt benutzereigenem Autostart-Eintrag, den Probelauf vor Freigabe eines Textprofils und die fortsetzbare Installation der Medienlaufzeit bearbeiten. Für FLUX gehören die drei Dateien aus `compute_graphs.py` zum 4B-Profil. Für LTX sind fünf Dateien des 2.5-Graphen vorgesehen. Bezug, Integrität und Nutzungserlaubnis pro Datei dokumentieren. Die Arbeit an Installation, Wiederaufnahme und Statusanzeige lässt sich mit kleinen Testartefakten von der späteren GPU-Abnahme trennen.
+
 ## Ablauf für den Nutzer ab 1.5.0
 
 1. MSI doppelklicken und die Windows-Sicherheitsabfrage bestätigen.
