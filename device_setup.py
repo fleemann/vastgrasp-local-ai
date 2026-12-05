@@ -329,11 +329,12 @@ def approved_models(report, stop, origin, token):
     return True
 
 
-def run(report, stop, platform=None):
+def run(report, stop, platform=None, allowed=None):
     """Report one user-visible line at a time. Returns once this computer is fully set up.
 
     platform() yields {"origin", "token"} once the device is paired. Returns "restart" if the
-    client has to start again on a new local service address.
+    client has to start again on a new local service address. allowed(profile) is the owner's choice
+    in the device window. Nothing is installed or downloaded for a profile that is switched off.
     """
     from device_models import text_model
     vram = gpu_memory()
@@ -343,6 +344,10 @@ def run(report, stop, platform=None):
     legacy = False
     approved = platform is None
     while not stop.is_set():
+        if allowed and not allowed(TEXT):
+            report("Grafikkarte oder Ollama ist abgeschaltet: Es wird nichts installiert oder heruntergeladen.")
+            stop.wait(5)
+            continue
         try:
             if private_mode():
                 start_private(stop)

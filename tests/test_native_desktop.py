@@ -130,11 +130,13 @@ class NativeDesktop(unittest.TestCase):
                 threading.Event().wait(.1)
             url = urlsplit(urls[0])
             conn = http.client.HTTPConnection(url.hostname, url.port, timeout=4)
-            def submit(action):
+            def submit(action, **extra):
                 headers = {"Origin": "http://" + url.netloc, "Authorization": "Bearer " + url.fragment,
                            "Content-Type": "application/json"}
-                conn.request("POST", "/control", json.dumps({"action": action}), headers)
-                return json.loads(conn.getresponse().read())
+                conn.request("POST", "/control", json.dumps({"action": action, **extra}), headers)
+                reply = conn.getresponse()
+                body = reply.read()
+                return json.loads(body) if reply.status == 200 else reply.status
             with closing(conn):
                 status = submit("status")
                 self.assertEqual((status["paired"], status["autostart"], status["paused"]), (True, True, True))
@@ -142,6 +144,16 @@ class NativeDesktop(unittest.TestCase):
                 self.assertEqual(fake.values["Autostart"], 0)
                 self.assertFalse(submit("pause")["paused"])
                 self.assertEqual(fake.values["Paused"], 0)
+                # Resource switches: all on at first, stored per user, bad input refused.
+                self.assertEqual([(r["id"], r["on"]) for r in status["resources"]],
+                                 [("cpu", True), ("gpu", True), ("ollama", True), ("comfy", True)])
+                switched = {r["id"]: r["on"] for r in submit("allow", name="ollama", on=False)["resources"]}
+                self.assertEqual(switched, {"cpu": True, "gpu": True, "ollama": False, "comfy": True})
+                self.assertEqual(fake.values["AllowOllama"], 0)
+                self.assertTrue(submit("allow", name="ollama", on=True)["resources"][2]["on"])
+                self.assertEqual(submit("allow", name="disk", on=False), 400)
+                self.assertEqual(submit("allow", name="cpu", on=0), 400)
+                self.assertEqual(submit("allow"), 400)
                 submit("forget")
             self.assertTrue(thread.is_alive())
             fake.signals["quit"].set()  # Sent by the installer before it replaces files.

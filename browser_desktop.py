@@ -9,6 +9,8 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import device_setup
+from compute_profiles import TEXT
+from device_choices import CPU, GPU, OLLAMA, COMFY, NAMES, Choices
 from device_desktop import Controls, session
 from device_link import SITES, open_browser
 
@@ -20,30 +22,55 @@ if sys.platform == "win32":
 PAGE = """<!doctype html><html lang="de"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VastGrasp · Mein Gerät</title><style>
-*{box-sizing:border-box}body{margin:3rem auto;padding:0 1rem;max-width:36rem;background:#f4f6f5;color:#172f2a;font:1rem/1.5 system-ui}
-main{padding:1.5rem;border:1px solid #c9d3cf;border-radius:1rem;background:white}h1{font-size:1.55rem;margin-top:0}
+*{box-sizing:border-box}body{margin:2rem auto;padding:0 1rem;max-width:38rem;background:#f4f6f5;color:#172f2a;font:1rem/1.5 system-ui}
+h1{font-size:1.55rem;margin:0 0 1rem}h2{font-size:1.05rem;margin:0 0 .5rem}
+section{padding:1.25rem 1.5rem;margin-bottom:1rem;border:1px solid #c9d3cf;border-radius:1rem;background:white}
+section p{margin:.25rem 0 .9rem}
 button{font:inherit;color:inherit;padding:.5rem 1rem;border:1px solid #839b92;border-radius:.5rem;background:#fff;cursor:pointer}
-button:first-of-type{background:#184d40;color:white}small{display:block;margin-top:1rem}</style>
-<main><h1>VastGrasp · Mein Gerät</h1><strong id="link">Verbindung wird geprüft</strong>
+button.main{background:#184d40;color:white}button:disabled{opacity:.5;cursor:default}
+label{display:grid;grid-template-columns:1.6rem 1fr;align-items:start;padding:.55rem 0;border-top:1px solid #e3e9e6;cursor:pointer}
+label input{width:1.1rem;height:1.1rem;margin-top:.25rem;accent-color:#184d40}label span{font-weight:600}
+label small{grid-column:2;color:#4c635c}main>small{display:block;padding:0 .5rem;color:#4c635c}</style>
+<main><h1>VastGrasp · Mein Gerät</h1>
+<section><h2>Verbindung</h2><strong id="link">Verbindung wird geprüft</strong>
 <p role="status" id="status">Geräteclient startet.</p>
-<button id="retry" hidden>Erneut anmelden</button> <button id="pause" disabled>Pause</button> <button id="stop">Beenden</button>
-<p id="setup">Hardware wird geprüft.</p>
-<p><button id="autostart" hidden>Autostart</button> <button id="forget" hidden>Gerät trennen</button></p>
+<button id="retry" class="main" hidden>Verbinden</button> <button id="forget" hidden>Trennen</button></section>
+<section><h2>Betrieb</h2><p id="setup">Hardware wird geprüft.</p>
+<button id="pause" disabled>Pause</button> <button id="autostart" hidden>Autostart</button> <button id="stop">Beenden</button></section>
+<section><h2>Ressourcen</h2><p>Lege fest, was dieser Rechner für Aufträge verwenden darf. Eine Änderung gilt sofort.</p>
+<div id="resources"></div></section>
 <small id="note"></small></main>
 <script nonce="NONCE">
 const key=location.hash.slice(1)||sessionStorage.getItem("device-control");
 history.replaceState(null,"",location.pathname);
 if(key) sessionStorage.setItem("device-control",key);
 const find=id=>document.getElementById(id);
-async function request(action){
- const r=await fetch("/control",{method:"POST",cache:"no-store",headers:{"Authorization":"Bearer "+key,"Content-Type":"application/json"},body:JSON.stringify({action})});
+let pending=0;
+function switches(list){
+ for(const item of list){
+  let row=find("use-"+item.id);
+  if(!row){
+   row=document.createElement("label");row.id="use-"+item.id;
+   const input=document.createElement("input");input.type="checkbox";
+   input.onchange=()=>refresh("allow",{name:item.id,on:input.checked});
+   row.append(input,document.createElement("span"),document.createElement("small"));
+   find("resources").append(row);
+  }
+  const [input,name,note]=row.children;
+  input.checked=item.on;name.textContent=item.label;note.textContent=item.note;
+ }
+}
+async function request(action,extra){
+ const turn=++pending;
+ const r=await fetch("/control",{method:"POST",cache:"no-store",headers:{"Authorization":"Bearer "+key,"Content-Type":"application/json"},body:JSON.stringify({action,...extra})});
  if(!r.ok)throw Error();
  const data=await r.json();
+ if(turn!==pending)return !data.stopped;
  find("link").textContent=data.link;
  find("status").textContent=data.status;
  find("setup").textContent=data.setup;
  find("retry").hidden=!data.retry;
- find("retry").textContent=data.link.startsWith("Widerruf")?"Widerruf wiederholen":"Erneut anmelden";
+ find("retry").textContent=data.link.startsWith("Widerruf")?"Widerruf wiederholen":"Verbinden";
  find("pause").textContent=data.paused?"Fortsetzen":"Pause";
  find("pause").disabled=!data.running;
  find("stop").disabled=data.stopped;
@@ -51,12 +78,13 @@ async function request(action){
  find("autostart").textContent=data.autostart?"Autostart ausschalten":"Autostart einschalten";
  find("forget").hidden=!data.paired||data.link.startsWith("Widerruf");
  find("note").textContent=data.note;
+ switches(data.resources);
  return !data.stopped;
 }
 let timer;
-async function refresh(action){
+async function refresh(action,extra){
  clearTimeout(timer);
- try {if(await request(action))timer=setTimeout(()=>refresh("status"),1500);}
+ try {if(await request(action,extra))timer=setTimeout(()=>refresh("status"),1500);}
  catch {find("status").textContent="Gerätefenster geschlossen oder nicht erreichbar. Öffne die VastGrasp-App erneut.";find("pause").disabled=true;}
 }
 for (const action of ["retry","pause","stop","autostart"])find(action).onclick=()=>refresh(action);
@@ -80,10 +108,29 @@ class Loopback(HTTPServer):
 
 NOTES = {
     True: "Der Client arbeitet im Hintergrund weiter, auch wenn dieser Tab geschlossen ist. Über das Startmenü öffnest du "
-          "dieses Fenster erneut. „Beenden“ stoppt die Aufträge bis zum nächsten Start.",
+          "dieses Fenster erneut. „Beenden“ stoppt die Aufträge bis zum nächsten Start. „Trennen“ widerruft den "
+          "Geräteschlüssel auf der Plattform.",
     False: "Die Einrichtung läuft automatisch und richtet sich nach der Hardware dieses Rechners. "
            "„Beenden“ stoppt die Aufträge auf diesem Gerät.",
 }
+
+
+def resources(choices, vram):
+    """Rows of the resource switches. vram is None until the hardware is read."""
+    if vram is None:
+        card = "Hardware wird geprüft."
+    elif vram:
+        card = f"NVIDIA-Karte mit {vram / device_setup.GIB:.0f} GiB erkannt."
+    else:
+        card = "Keine NVIDIA-Karte erkannt."
+    text = "Textaufträge mit Ollama."
+    if vram is not None and TEXT not in device_setup.plan(vram):
+        text += f" Braucht {device_setup.START_VRAM[TEXT]} GiB Grafikspeicher und ist auf diesem Rechner nicht verfügbar."
+    rows = ((CPU, "Prozessor", "Rendert kurze Szenen mit dem mitgelieferten Encoder."),
+            (GPU, "Grafikkarte", card + " Ohne Grafikkarte bleiben nur Prozessor-Aufträge."),
+            (OLLAMA, "Ollama", text),
+            (COMFY, "ComfyUI", "Bild- und Videoaufträge mit ComfyUI. In dieser Version noch nicht verfügbar."))
+    return [{"id": name, "label": label, "note": note, "on": choices.on[name]} for name, label, note in rows]
 
 
 def desktop(environment, background=False):
@@ -94,6 +141,8 @@ def desktop(environment, background=False):
         instance.close()
         return None
     controls = Controls()
+    controls.choices = Choices(startup)
+    hardware = {"vram": None}
     if startup and startup.get("Paused"):
         controls.paused.set()
     access = {}
@@ -141,8 +190,11 @@ def desktop(environment, background=False):
                 length = int(self.headers.get("Content-Length", 0))
                 if not 0 < length <= 64 or self.headers.get("Content-Type") != "application/json":
                     raise ValueError()
-                action = json.loads(self.rfile.read(length))["action"]
-                if action not in ("status", "stop", "pause", "retry", "autostart", "forget"):
+                body = json.loads(self.rfile.read(length))
+                action = body["action"]
+                if action not in ("status", "stop", "pause", "retry", "autostart", "forget", "allow"):
+                    raise ValueError()
+                if action == "allow" and (body["name"] not in NAMES or not isinstance(body["on"], bool)):
                     raise ValueError()
             except (KeyError, ValueError, TypeError):
                 return self.reply(400, "text/plain")
@@ -165,12 +217,16 @@ def desktop(environment, background=False):
             elif action == "forget":
                 controls.forget.set()
                 controls.changed.set()
+            elif action == "allow":
+                controls.choices.set(body["name"], body["on"])
+                controls.changed.set()
             elif action == "retry":
                 controls.connect.set()
                 controls.changed.set()
             with lock:
                 snapshot = dict(state, paused=controls.paused.is_set(), stopped=controls.stop.is_set(),
                                 autostart=startup.autostart_enabled() if startup else None,
+                                resources=resources(controls.choices, hardware["vram"]),
                                 running=state["link"].startswith(("Verbunden", "Gekoppelt", "Verbindung wird")))
             self.reply(200, "application/json", json.dumps(snapshot).encode())
 
@@ -191,7 +247,10 @@ def desktop(environment, background=False):
         def platform():
             with lock:
                 return dict(access)
-        if device_setup.run(note, controls.stop, platform) == "restart":
+        vram = device_setup.gpu_memory()
+        with lock:
+            hardware["vram"] = vram
+        if device_setup.run(note, controls.stop, platform, controls.choices.allows) == "restart":
             restart.set()
             controls.end()
 

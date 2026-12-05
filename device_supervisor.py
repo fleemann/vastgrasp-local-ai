@@ -282,6 +282,8 @@ def automatic(environment, token, controls, show, *, store=None):
     sensor = worker = None
     recovery = Recovery()
     profiles, services = [], []
+    found = []
+    choices = getattr(controls, "choices", None)
     models = {}
     cached_text = {}
     devices = []
@@ -331,13 +333,17 @@ def automatic(environment, token, controls, show, *, store=None):
                     link = "Gekoppelt · Plattform nicht erreichbar"
                 health_at = now + (60 if models is None and link == "Verbunden" else 12)
             if not worker and now >= next_probe:
-                profiles, services, cached_text, devices = inventory(models)
+                found, services, cached_text, devices = inventory(models)
                 last_services.update(services)
                 next_probe = time.monotonic()+12
+            # A switch in the device window takes effect on the next pass, without a new probe.
+            profiles = choices.filter(found) if choices else found
             reason = ""
             permits = []
             if controls.paused.is_set():
                 reason = "Manuell pausiert"
+            elif found and not profiles:
+                reason = "Ressourcen dafür sind im Gerätefenster abgeschaltet"
             elif not profiles:
                 if services:
                     reason = "Modelle fehlen oder GPU-Dienst noch nicht bereit"
@@ -394,6 +400,9 @@ def automatic(environment, token, controls, show, *, store=None):
                 except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration, AttributeError):
                     reason = ("Erforderliche Gerätemesswerte fehlen" if sys.platform in ("win32", "darwin")
                               else "Erforderliche GPU- oder Linux-Messwerte fehlen")
+            if worker and choices and not all(map(choices.allows, [worker.last_profile] if worker.last_profile
+                                                  else worker.offered_profiles)):
+                reason = "Ressource im Gerätefenster abgeschaltet"
             if worker and now-worker.started > 1800:
                 reason = "Zeitlimit erreicht"
             if reason or controls.stop.is_set() or controls.paused.is_set():

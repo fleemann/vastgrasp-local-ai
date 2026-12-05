@@ -119,6 +119,31 @@ Die vollständigen Revisionen und Prüfsummen stehen in `device_media.ARTIFACTS`
 
 **FLUX-Quellen ohne Anmeldung.** Alle drei Adressen aus `device_media.ARTIFACTS` antworten ohne Zugangsdaten mit HTTP 206 auf eine `Range`-Anfrage, die gemeldete Gesamtgröße stimmt mit dem Manifest überein. Die LTX-Adresse antwortet mit 401.
 
+## Rückmeldung von Claude zu 1.7.0
+
+Wunsch des Besitzers vom 05.12.2026: Das Gerätefenster soll die Verbindung aufbauen und trennen können und steuern, welche Ressourcen der Client benutzen darf (Prozessor, Grafikkarte, Ollama, ComfyUI).
+
+### Was 1.7.0 ändert
+
+- **Ressourcen-Schalter (`device_choices.py`, neu).** Vier Schalter: Prozessor, Grafikkarte, Ollama, ComfyUI. `cpu_scene_v1` braucht den Prozessor, `ollama_text_v1` und `ollama_text_v2` brauchen Grafikkarte und Ollama, `flux_image_v1` und `ltx_video_v1` brauchen Grafikkarte und ComfyUI. Alles ist an, bis der Besitzer etwas abschaltet. Unter Windows steht die Wahl in `HKCU\Software\VastGrasp\LocalAI` (`AllowCpu`, `AllowGpu`, `AllowOllama`, `AllowComfy`) und überdauert Neustart und Upgrade. Unter macOS gilt sie bis zum Beenden des Clients.
+- **Supervisor (`device_supervisor.automatic`).** Er bietet der Plattform nur Profile an, deren Ressourcen eingeschaltet sind. Die Wahl wird in jedem Durchlauf neu gelesen, eine Änderung wirkt also innerhalb einer Sekunde. Ein laufender Auftrag, dessen Ressource abgeschaltet wird, endet wie bei „Pause“.
+- **Einrichtung (`device_setup.run`, neuer Parameter `allowed`).** Solange Grafikkarte oder Ollama abgeschaltet ist, installiert die Einrichtung kein Ollama und lädt kein Textmodell. Sie prüft alle 5 Sekunden erneut und macht nach dem Einschalten weiter. Ein Download, der gerade läuft, wird nicht abgebrochen.
+- **Gerätefenster (`browser_desktop.py`).** Drei Bereiche: „Verbindung“ mit **Verbinden** (startet die Browseranmeldung) und **Trennen** (Widerruf wie in 1.6.0), „Betrieb“ mit Pause, Autostart und Beenden, „Ressourcen“ mit den vier Schaltern. Jeder Schalter nennt, was er freigibt und ob die Hardware dafür reicht. Neue Aktion `allow` an `/control` mit `name` und `on`; unbekannte Namen und Werte, die kein Wahrheitswert sind, werden mit 400 abgelehnt. Zugriffsschutz unverändert (Loopback, Host, Origin, Startschlüssel).
+
+### Nachweis
+
+- **Neue Tests `tests/test_choices.py` (6 von 6, Windows und WSL):** Zuordnung Profil zu Ressource, Speicherung, kein Angebot bei abgeschalteter Ressource, Einschalten wirkt ohne Neustart, laufender Auftrag endet beim Abschalten, Einrichtung installiert nichts.
+- **`tests/test_native_desktop.py` (4 von 4):** Aktion `allow` schaltet, speichert und lehnt falsche Eingaben ab.
+- **Entpacktes MSI 1.7.0 (`msiexec /a`):** `--check`, test_windows_cpu 8/8, native_pairing, test_setup 16/16, test_disconnect 6/6, test_media 5/5, native_acceptance bestanden. Das Fenster wurde aus dem Paket in Edge (headless) gerendert und als Bild geprüft, gekoppelt und ungekoppelt.
+- **WSL:** test_compute, test_setup, test_disconnect, test_media, test_choices bestanden; test_desktop mit den zwei bekannten Gtk-Fehlern.
+
+### Ohne Nachweis und offen
+
+- Die Schalter wurden nicht am installierten Produkt mit echter Kopplung bedient; das installierte Produkt war beim Schreiben noch 1.5.0 (siehe Abschlussmeldung in der Sitzung).
+- Das Linux-Gtk-Fenster (`device_desktop.desktop`) hat die Schalter noch nicht. `Controls.choices` ist dort vorhanden und erlaubt alles.
+- Der Schalter „ComfyUI“ wirkt auf die Profile, aber unter Windows gibt es weiter keine Medienlaufzeit. Der Schalter „Grafikkarte“ zwingt Ollama nicht auf die CPU: Ohne Grafikkarte werden Textaufträge nicht angeboten.
+- Ein abgeschaltetes Ollama wird nicht beendet und nicht deinstalliert, geladene Modelle bleiben auf der Platte.
+
 ## Ablauf für den Nutzer ab 1.6.0
 
 1. MSI doppelklicken und die Windows-Sicherheitsabfrage bestätigen.

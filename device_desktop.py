@@ -5,6 +5,7 @@ import threading
 from urllib.error import HTTPError
 from device_models import text_model
 
+from device_choices import Choices
 from device_link import Store, disconnect, pair, open_browser
 from device_supervisor import automatic
 
@@ -19,6 +20,7 @@ class Controls:
         self.connect = threading.Event()
         self.changed = threading.Event()
         self.forget = threading.Event()
+        self.choices = Choices()
 
     def wait(self, seconds):
         self.changed.wait(seconds)
