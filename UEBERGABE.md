@@ -141,6 +141,28 @@ Stand aus dem Code gelesen und am installierten Client mit `Get-NetTCPConnection
 - **Modellnamen von der Plattform.** Der Client lädt nur Namen im Format `name:tag` ohne Cloud-Kennung und behält nur Modelle, deren Digest in der Freigabe steht.
 - **Aufträge von der Plattform.** Die App prüft Profile und Größen (`compute_profiles.py`) und startet CPU-Szenen in einem Job-Objekt mit Zeit-, Speicher- und Prozessgrenzen (`windows_cpu.py`). Dieser Teil ist nicht eigens auf Sicherheit geprüft.
 
+### Einschätzung
+
+Für einen Rechner, dessen Besitzer der Plattform vertraut, ist das Risiko gering. Geprüft im Sinn einer unabhängigen Sicherheitsprüfung ist der Client nicht.
+
+**Nachgemessen am installierten Client 1.5.0**
+
+- Er lauscht nur auf `127.0.0.1`.
+- Er läuft ohne erhöhte Rechte (`TokenElevation`: falsch).
+- Das Gerätefenster weist falschen Schlüssel, fremden `Origin` und falschen `Host` mit 403 ab (`tests/test_native_desktop.py`).
+- Der Geräteschlüssel liegt in der Windows-Anmeldeinformationsverwaltung, nicht in einer Datei.
+
+**Verbleibende Risiken**
+
+- **Fremde Aufträge.** Der Rechner führt Aufträge der Plattform aus. Ohne passende Grafikkarte sind das nur CPU-Szenen (ein Bild rein, ein kurzes Video raus) im Job-Objekt. Ob diese Abschottung einem gezielten Angriff standhält, ist nicht geprüft.
+- **Vertrauen in die Plattform.** Wer die Plattform oder den Geräteschlüssel kontrolliert, kann dem Client Aufträge schicken und ab 8 GiB Grafikspeicher Modelle zum Download benennen.
+- **Downloads zur Laufzeit.** Ab 8 GiB lädt der Client Ollama nach und führt es aus. Die Vertrauensentscheidung ist allein die Authenticode-Signatur von „Ollama Inc.“; eine feste Version oder Prüfsumme gibt es nicht.
+- **Unsigniertes MSI.** Niemand außerhalb kann prüfen, dass die Datei unverändert ist.
+- **Lokale Programme.** Der Client läuft dauerhaft. Schadsoftware unter demselben Windows-Benutzer kann den Geräteschlüssel aus der Anmeldeinformationsverwaltung lesen.
+- **„Gerät trennen“ widerruft nichts.** Siehe „Offen“ Punkt 6.
+
+**Vor einer öffentlichen Freigabe** sollte jemand die Auftragsverarbeitung (`compute_profiles.py`, `cpu_scene.py`, `windows_cpu.py`) und die Einrichtung (`device_setup.py`) gezielt auf Sicherheit prüfen.
+
 ## MSI lokal nachbauen (WSL)
 
 ```sh
