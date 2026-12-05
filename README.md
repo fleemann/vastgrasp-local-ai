@@ -4,14 +4,16 @@ Mit diesem Paket kannst du Kursentwürfe erstellen und deinen Rechner für Text-
 
 ## Installation
 
-Unter Linux x86-64 öffnest du den [VastGrasp-Installer](https://vastgrasp.com/downloads/VastGrasp.flatpakref) mit einer Flatpak-fähigen Softwareverwaltung und bestätigst die Installation. Den Client findest du im Anwendungsmenü unter **VastGrasp Lokale KI**. Flatpak installiert die GNOME-Laufzeit für das Gerätefenster. CPU-Szenen laufen mit dem mitgelieferten Software-Encoder. Textaufträge brauchen zusätzlich [Ollama](https://ollama.com/download) auf demselben Rechner. Die Browserkopplung öffnet kurzzeitig einen zufälligen Port auf 127.0.0.1. Für den Lastschutz liest die App GPU-Messwerte und die Linux-cgroup-Grenzen.
+Die stabile Linux-Version ist **1.3.0**. Unter Linux x86-64 öffnest du den [VastGrasp-Installer](https://vastgrasp.com/downloads/VastGrasp.flatpakref) mit einer Flatpak-fähigen Softwareverwaltung und bestätigst die Installation. Den Client findest du im Anwendungsmenü unter **VastGrasp Lokale KI**. Flatpak installiert die GNOME-Laufzeit für das Gerätefenster. CPU-Szenen laufen mit dem mitgelieferten Software-Encoder. Textaufträge brauchen zusätzlich [Ollama](https://ollama.com/download) auf demselben Rechner. Die Browserkopplung öffnet kurzzeitig einen zufälligen Port auf 127.0.0.1. Für den Lastschutz liest die App GPU-Messwerte und die Linux-cgroup-Grenzen.
 
-Alternativ kannst du den gleichen signierten Installer aus dem Terminal starten:
+So installierst und startest du die App im Terminal.
 
 ```sh
 flatpak install --user --from https://vastgrasp.com/downloads/VastGrasp.flatpakref
 flatpak run com.vastgrasp.LocalAI
 ```
+
+Eine bereits installierte Version aktualisierst du mit `flatpak update --user com.vastgrasp.LocalAI`. Mit `flatpak info --user com.vastgrasp.LocalAI` siehst du die installierte Version. Für die Einzeldatei stehen das [signierte Flatpak-Bundle](https://raw.githubusercontent.com/fleemann/vastgrasp-local-ai/flatpak-stable/packages/VastGrasp-1.3.0-x86_64.flatpak) und die [abgetrennte Signatur](https://raw.githubusercontent.com/fleemann/vastgrasp-local-ai/flatpak-stable/packages/VastGrasp-1.3.0-x86_64.flatpak.asc) bereit.
 
 Öffne **VastGrasp Lokale KI**. Der Standardbrowser öffnet die Geräteanmeldung auf vastgrasp.com. Melde dich dort an und bestätige die Kopplung. Das Gerätefenster zeigt anschließend **Verbunden**. Die Kopplung funktioniert auch auf einem Rechner ohne Modelle. Beim Wiederöffnen verwendet die App den gespeicherten Geräteschlüssel und übernimmt im Verdienstmodus eigene und freigegebene Aufträge. Mit **Pause**, **Fortsetzen** und **Beenden** steuerst du die Arbeit.
 
@@ -64,6 +66,8 @@ Die Automatik verarbeitet pro geöffneter Geräteinstallation höchstens einen A
 | Freier VRAM je sichtbarer Karte | Text 8 GiB, FLUX 10 GiB, LTX 22,25 GiB | mindestens 2 GiB |
 | GPU-Temperatur | unter 74 °C | unter 82 °C |
 | GPU-Fremdlast | unter 20 % | unter 40 % |
+
+Für CPU-Szenen gelten eigene Grenzen. Die Aufnahme erfordert 2 GiB verfügbaren RAM und 64 MiB freien temporären Speicher. Während der Ausführung muss mindestens 1 GiB RAM frei bleiben. Der Encoder nutzt bis zu zwei CPU-Kerne, höchstens 768 MiB virtuellen Adressraum und 60 CPU-Sekunden. Nach 90 Sekunden Laufzeit bricht der Client ab. CPU-Szenen benötigen keine NVIDIA-Messwerte.
 
 Der native LTX-2.5-Testclip auf einer RTX 3090 hatte 512 × 384 Pixel und 49 Frames. ComfyUI meldete für das dynamisch geladene INT8-Diffusionsmodell 20.484 MiB. Die Startschwelle von 22.784 MiB enthält dafür rund 2,25 GiB Reserve und lässt Platz für Treiber und Desktop einer nominellen 24-GiB-Karte. Die gestagte Modellgröße ist keine Spitzenverbrauchsmessung. Bei längeren Clips und höherer Auflösung greift dieselbe laufende Notbremse.
 
