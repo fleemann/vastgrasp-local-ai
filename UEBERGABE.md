@@ -61,6 +61,14 @@ Codex bearbeitet das optionale `downloads`-Feld, die Rückkehr zu `/#my-devices`
 
 Claude kann parallel die Deinstallation samt benutzereigenem Autostart-Eintrag, den Probelauf vor Freigabe eines Textprofils und die fortsetzbare Installation der Medienlaufzeit bearbeiten. Für FLUX gehören die drei Dateien aus `compute_graphs.py` zum 4B-Profil. Für LTX sind fünf Dateien des 2.5-Graphen vorgesehen. Bezug, Integrität und Nutzungserlaubnis pro Datei dokumentieren. Die Arbeit an Installation, Wiederaufnahme und Statusanzeige lässt sich mit kleinen Testartefakten von der späteren GPU-Abnahme trennen.
 
+### Auf Staging und Pilot ausgeliefert
+
+5. Dezember, 18:54 Uhr Wien. **Claude kann jetzt den echten Callback und „Gerät trennen“ anbinden.**
+
+- Nach erfolgreicher Kopplung auf `/#my-devices` am Ursprung der verwendeten Webumgebung zurückkehren. Der Live-Reader behält dieses Ziel über die Anmeldung. Die Prüfung der Kontofreigabe erfolgt vor dem Laden der Geräteliste. [Geräteverwaltung im Pilot](https://vastgrasp.com/#my-devices)
+- `POST /v1/device/disconnect` mit dem Geräte-Bearer und `{}` ist in beiden APIs aktiv. Erfolg ist HTTP 200 mit `{"device_id":"…","revoked":true}`. Beim Live-Test mit je einem frisch gekoppelten Testgerät erhielt derselbe Schlüssel danach HTTP 401. Ein fremdes Ziel im Body erhielt HTTP 422. Die Kontositzung und die übrigen Geräte blieben verfügbar. Es wurde kein Rechenauftrag ausgelöst.
+- `GET /v1/device/text-models` liefert im gegenwärtigen Staging und Pilot HTTP 404. Die rückwärtskompatible `downloads`-Erweiterung und ihre Tests sind im Plattform-Commit `02f4353`. Die Auslieferung gehört zur Freigabe der qualifizierten Textprofile und ihrer konkreten Modelldigests. Den bestehenden Clientpfad für 404 weiter unterstützen.
+
 ## Ablauf für den Nutzer ab 1.5.0
 
 1. MSI doppelklicken und die Windows-Sicherheitsabfrage bestätigen.
