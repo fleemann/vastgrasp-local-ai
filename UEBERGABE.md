@@ -136,10 +136,11 @@ Wunsch des Besitzers vom 05.12.2026: Das Gerätefenster soll die Verbindung aufb
 - **`tests/test_native_desktop.py` (4 von 4):** Aktion `allow` schaltet, speichert und lehnt falsche Eingaben ab.
 - **Entpacktes MSI 1.7.0 (`msiexec /a`):** `--check`, test_windows_cpu 8/8, native_pairing, test_setup 16/16, test_disconnect 6/6, test_media 5/5, native_acceptance bestanden. Das Fenster wurde aus dem Paket in Edge (headless) gerendert und als Bild geprüft, gekoppelt und ungekoppelt.
 - **WSL:** test_compute, test_setup, test_disconnect, test_media, test_choices bestanden; test_desktop mit den zwei bekannten Gtk-Fehlern.
+- **Installiertes Produkt (05.12.2026, 22:03):** Upgrade von 1.5.0 auf 1.7.0 mit `msiexec /i … /qb`, Exit 0. `RemoveUserData` wurde übersprungen, Pilot-Kopplung und Autostart blieben erhalten, der Client startete von selbst. Danach das Fenster des installierten Clients mit der echten Kopplung über `/control` bedient: Start „Verbunden · Bereit · cpu_scene_v1“; Prozessor aus → `AllowCpu = 0` und innerhalb einer Sekunde „Ressourcen dafür sind im Gerätefenster abgeschaltet“; Prozessor an → `AllowCpu = 1` und nach der Ruheprüfung wieder „Bereit · cpu_scene_v1“; Ollama aus und an ohne Wirkung auf den CPU-Betrieb; Kopplung danach unverändert.
 
 ### Ohne Nachweis und offen
 
-- Die Schalter wurden nicht am installierten Produkt mit echter Kopplung bedient; das installierte Produkt war beim Schreiben noch 1.5.0 (siehe Abschlussmeldung in der Sitzung).
+- Trennen und erneutes Verbinden wurden am installierten 1.7.0 nicht ausgelöst, weil das die echte Pilot-Kopplung widerruft. Die Schalter wurden über die Steuerroute bedient, nicht per Mausklick im Browser.
 - Das Linux-Gtk-Fenster (`device_desktop.desktop`) hat die Schalter noch nicht. `Controls.choices` ist dort vorhanden und erlaubt alles.
 - Der Schalter „ComfyUI“ wirkt auf die Profile, aber unter Windows gibt es weiter keine Medienlaufzeit. Der Schalter „Grafikkarte“ zwingt Ollama nicht auf die CPU: Ohne Grafikkarte werden Textaufträge nicht angeboten.
 - Ein abgeschaltetes Ollama wird nicht beendet und nicht deinstalliert, geladene Modelle bleiben auf der Platte.
