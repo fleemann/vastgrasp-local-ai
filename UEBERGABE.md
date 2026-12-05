@@ -156,6 +156,7 @@ Damit Einträge ohne neuen Installer dazukommen können, braucht es Folgendes. N
 - **`tests/test_choices.py` (11 von 11, Windows und WSL):** Eintragsschalter steuert sein Profil und wird gespeichert, ungültige Schlüssel werden abgelehnt, das Fenster lässt bei 0, 4, 8, 12 und 24 GiB das jeweils Unpassende weg, Zustände und Neu-Markierung, Plattform-Modell wird erst nach Zustimmung geladen, Befehl für das App-Fenster.
 - **`tests/test_native_desktop.py` (4 von 4):** Aktionen `allow`, `item` und `seen`; unbekannte Einträge, gesperrte Workflows und Pfadzeichen werden mit 400 abgelehnt.
 - **Entpacktes MSI 1.8.0:** `--check`, test_windows_cpu 8/8, native_pairing, test_setup 16/16, test_disconnect 6/6, test_media 5/5, native_acceptance bestanden. Das App-Fenster wurde aus dem Paket gestartet und trug den Titel „VastGrasp · Lokale KI“. Das Design wurde in Edge (headless) für 24 GiB, für diesen Rechner und ungekoppelt gerendert und als Bild geprüft.
+- **Installiertes Produkt (05.12.2026):** Upgrade von 1.7.0 auf 1.8.0 mit `msiexec /i … /qb`, Exit 0. Der Client startete von selbst, das App-Fenster „VastGrasp · Lokale KI“ öffnete sich, die Pilot-Kopplung blieb erhalten. Die Schalter wurden am installierten 1.8.0 nicht bedient.
 
 ### Ohne Nachweis und offen
 
