@@ -12,10 +12,10 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 VERSION = "1.4.0"
-WHEEL = "imageio_ffmpeg-0.6.0-py3-none-win_amd64.whl"
-WHEEL_SHA256 = "02fa47c83703c37df6bfe4896aab339013f62bf02c5ebf2dce6da56af04ffc0a"
-ENCODER = "imageio_ffmpeg/binaries/ffmpeg-win-x86_64-v7.1.exe"
-ENCODER_SHA256 = "2ce797a0f88d7f067180338fb227f7b1928ea727bd9a4d7a1d022f7c52af71a3"
+FFMPEG_ZIP = "ffmpeg-9.1-essentials_build.zip"
+FFMPEG_ZIP_SHA256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+ENCODER = "ffmpeg-9.1-essentials_build/bin/ffmpeg.exe"
+ENCODER_SHA256 = "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07"
 RUNTIME_SHA256 = "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159"
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packaging"))
@@ -33,17 +33,16 @@ def digest(path):
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
-def stage_encoder(work, wheel):
-    if digest(wheel) != WHEEL_SHA256:
-        raise ValueError("Unexpected SHA-256 for the imageio-ffmpeg 0.6.0 Windows x64 wheel")
+def stage_encoder(work, ffmpeg_zip):
+    if digest(ffmpeg_zip) != FFMPEG_ZIP_SHA256:
+        raise ValueError("Unexpected SHA-256 for the Gyan FFmpeg 9.1 essentials ZIP")
     binary = work / "bin" / "ffmpeg.exe"
     binary.parent.mkdir()
     notices = work / "licenses"
     notices.mkdir()
-    with zipfile.ZipFile(wheel) as archive:
+    with zipfile.ZipFile(ffmpeg_zip) as archive:
         with archive.open(ENCODER) as source, binary.open("wb") as target:
             shutil.copyfileobj(source, target, length=1024**2)
-        (notices / "imageio-ffmpeg-LICENSE.txt").write_bytes(archive.read("imageio_ffmpeg-0.6.0.dist-info/LICENSE"))
     if digest(binary) != ENCODER_SHA256:
         raise ValueError("Unexpected Windows FFmpeg executable")
     for name in ("FFmpeg-SOURCES.txt", "FFmpeg-GPL-3.txt"):
@@ -76,7 +75,7 @@ def compile_msi(work):
     raise RuntimeError("WiX 3 candle.exe and light.exe must be in the same WiX bin directory")
 
 
-def build(runtime, output, wheel):
+def build(runtime, output, ffmpeg_zip):
     if digest(runtime) != RUNTIME_SHA256:
         raise ValueError("Unexpected SHA-256 for the Python 3.14.10 x64 embeddable runtime")
     with tempfile.TemporaryDirectory() as tmp:
@@ -87,7 +86,7 @@ def build(runtime, output, wheel):
                     raise ValueError("Unexpected Python runtime layout")
             archive.extractall(work / "runtime")
         stage(work)
-        stage_encoder(work, wheel)
+        stage_encoder(work, ffmpeg_zip)
         tag = ET.SubElement
         wix = ET.Element("Wix", xmlns="http://schemas.microsoft.com/wix/2006/wi")
         product = tag(wix, "Product", Id=guid("Product/"+VERSION), UpgradeCode=str(UPGRADE),
@@ -125,6 +124,6 @@ if __name__ == "__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("python_zip",type=Path)
     parser.add_argument("output",type=Path)
-    parser.add_argument("--ffmpeg-wheel", type=Path, help="Verified local Windows x64 wheel (default: beside Python ZIP)")
+    parser.add_argument("--ffmpeg-zip", type=Path, help="Gyan FFmpeg 9.1 essentials ZIP (default: beside Python ZIP)")
     args=parser.parse_args()
-    build(args.python_zip, args.output, args.ffmpeg_wheel or args.python_zip.with_name(WHEEL))
+    build(args.python_zip, args.output, args.ffmpeg_zip or args.python_zip.with_name(FFMPEG_ZIP))

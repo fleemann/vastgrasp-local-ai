@@ -2,6 +2,7 @@
 import base64
 from contextlib import ExitStack
 import hashlib
+import math
 import os
 from pathlib import Path
 import struct
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 from unittest.mock import patch
 
 if sys.platform == "win32":
@@ -19,6 +21,18 @@ if sys.platform == "win32":
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC")
 SPEC = dict(width=640, height=360, fps=30, frames=7, offset=9, total_frames=37, motion=5)
+
+
+def color_chart():
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    pixels = bytearray()
+    for y in range(90):
+        pixels.append(0)  # unfiltered RGB scanline
+        for x in range(160):
+            pixels.extend((x + 30, 2*y + 10, 200 if x//25 % 2 else 45))
+    header = struct.pack(">2I5B", 160, 90, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b"")
 
 
 def running_encoder(stack, *, long=False):
@@ -44,12 +58,49 @@ class WindowsCPU(unittest.TestCase):
     def test_installed_encoder_and_exact_duration(self):
         with native.BIN.open("rb") as binary:
             self.assertEqual(hashlib.file_digest(binary, "sha256").hexdigest(),
-                             "2ce797a0f88d7f067180338fb227f7b1928ea727bd9a4d7a1d022f7c52af71a3")
+                             "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07")
         result = cpu_scene._encode(PNG, SPEC, lambda: None)
         mvhd = result.index(b"mvhd")
         self.assertEqual(struct.unpack_from(">II", result, mvhd+16), (15360, 7*512))
         self.assertIn(b"avc1", result)
         self.assertLess(len(result), native.FILE_LIMIT)
+
+    def test_packaged_workflow_pixel_quality_and_fractional_duration(self):
+        png = color_chart()
+        spec = dict(SPEC, frames=31, offset=19, total_frames=59, motion=1)
+        encoded = cpu_scene._encode(png, spec, lambda: None)
+        self.assertEqual(struct.unpack_from(">II", encoded, encoded.index(b"mvhd")+16), (15360, 31*512))
+
+        small = "scale=64:36:flags=area,format=rgb24"
+        # Uncompressed independent reference for the rightward camera move.
+        reference_filter = ("scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,"
+                            "zoompan=z='1.14':x='(iw-iw/zoom)*(on+19)/59':y='ih/2-(ih/zoom/2)'"
+                            ":d=31:s=640x360:fps=30,setsar=1,format=yuv420p," + small)
+        def raster(input_args, filters, source=None):
+            args = [str(native.BIN), "-nostdin", "-v", "error", "-xerror", "-filter_threads", "1",
+                    "-threads", "1", *input_args, "-vf", filters, "-fps_mode", "passthrough",
+                    "-threads", "1", "-f", "rawvideo", "pipe:1"]
+            return subprocess.check_output(args, input=source, timeout=30)
+        expected = raster(["-f", "image2pipe", "-c:v", "png", "-i", "pipe:0"], reference_filter, png)
+        with tempfile.TemporaryDirectory() as tmp:
+            mp4 = Path(tmp)/"result.mp4"
+            mp4.write_bytes(encoded)
+            actual = raster(["-i", str(mp4)], small)
+        size = 64*36*3
+        self.assertEqual(len(expected), 31*size)
+        self.assertEqual(len(actual), len(expected))
+        self.assertNotEqual(expected[:size], expected[-size:])
+        max_mean = max_rms = 0
+        for start in range(0, len(actual), size):
+            for channel in range(3):
+                section = slice(start+channel, start+size, 3)
+                error = [a-b for a, b in zip(actual[section], expected[section])]
+                max_mean = max(max_mean, sum(map(abs, error))/len(error))
+                max_rms = max(max_rms, math.sqrt(sum(x*x for x in error)/len(error)))
+        # Same per-frame/channel thresholds used for delivery acceptance.
+        self.assertLessEqual(max_mean, 4)
+        self.assertLessEqual(max_rms, 10)
+        print(f"31 frames, 15872/15360 s, worst channel MAE {max_mean:.3f}, RMS {max_rms:.3f}")
 
     def test_kernel_reports_limits(self):
         C, W = native.C, native.W

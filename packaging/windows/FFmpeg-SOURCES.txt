@@ -1,6 +1,6 @@
 VastGrasp Windows CPU encoder
 
-bin/ffmpeg.exe is the unmodified FFmpeg 7.1 essentials x86-64 binary built by
+bin/ffmpeg.exe is the unmodified FFmpeg 9.1 essentials x86-64 binary built by
 Gyan Doshi. FFmpeg and its linked libraries are separate from the VastGrasp
 Python application. This build enables GPL, version 3 and libx264. FFmpeg is
 distributed under GPL version 3 or later. See FFmpeg-GPL-3.txt and run
@@ -8,19 +8,19 @@ bin/ffmpeg.exe -L and bin/ffmpeg.exe -buildconf for the build's own notices
 and complete configuration.
 
 FFmpeg source for this vendor release
-https://github.com/FFmpeg/FFmpeg/tree/b08d7969c550a804a59511c7b83f2dd8cc0499b8
-https://github.com/GyanD/codexffmpeg/releases/tag/7.1
+https://github.com/FFmpeg/FFmpeg/tree/74e4393595cf2b5857f0da925c4e0dd74ea306e5
+https://github.com/GyanD/codexffmpeg/releases/tag/9.1
 
 Vendor build information and links to linked libraries, including x264
 https://www.gyan.dev/ffmpeg/builds/#libraries
 https://code.videolan.org/videolan/x264
 
-Binary distribution used to reproduce the MSI payload
-https://pypi.org/project/imageio-ffmpeg/0.6.0/#files
-imageio_ffmpeg-0.6.0-py3-none-win_amd64.whl
-SHA-256 02fa47c83703c37df6bfe4896aab339013f62bf02c5ebf2dce6da56af04ffc0a
-imageio_ffmpeg/binaries/ffmpeg-win-x86_64-v7.1.exe
-SHA-256 2ce797a0f88d7f067180338fb227f7b1928ea727bd9a4d7a1d022f7c52af71a3
+Vendor release ZIP used to reproduce the installed encoder
+https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip
+SHA-256 b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd
+ffmpeg-9.1-essentials_build/bin/ffmpeg.exe
+SHA-256 ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07
 
-The imageio-ffmpeg Python wrapper's BSD license is included separately.
-It does not cover the FFmpeg executable.
+Publisher checksum at the time of pinning (9.1)
+https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip.sha256
+The builder verifies the pinned digests offline.

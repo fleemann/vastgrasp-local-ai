@@ -4,14 +4,14 @@ $work = Join-Path ([IO.Path]::GetTempPath()) ('vastgrasp-' + [Guid]::NewGuid())
 New-Item -ItemType Directory $work | Out-Null
 $zip = Join-Path $work 'python.zip'
 Invoke-WebRequest 'https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip' -OutFile $zip
-python -m pip download --disable-pip-version-check --no-deps --only-binary=:all: --dest $work --platform win_amd64 imageio-ffmpeg==0.6.0
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
+$encoder = Join-Path $work 'ffmpeg-9.1-essentials_build.zip'
+Invoke-WebRequest 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip' -OutFile $encoder
 if (-not (Get-Command ffprobe -ErrorAction SilentlyContinue)) {
   choco install ffmpeg -y --no-progress
   if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
 $msi = Join-Path $work 'VastGrasp-x64.msi'
-python packaging/windows/build.py $zip $msi
+python packaging/windows/build.py $zip $msi --ffmpeg-zip $encoder
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $install = Start-Process msiexec -Wait -PassThru -ArgumentList "/i `"$msi`" /qn /norestart"
 if ($install.ExitCode -notin 0,3010) { throw "MSI installation failed: $($install.ExitCode)" }
