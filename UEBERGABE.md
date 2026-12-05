@@ -81,6 +81,26 @@ Die Browser-Tests liefen mit Chrome 135 im Headless-Modus und einer simulierten 
 11. **Abnahmetest braucht Port 11434.** `tests/native_acceptance.py` scheitert mit `WinError 10013`, wenn ein echtes Ollama läuft.
 12. **Signatur und Freigabe.** Das MSI ist unsigniert; `release.ps1` und die Abnahme auf einem frischen Windows stehen aus.
 
+## Was für eine Installation ohne Einschränkungen gebraucht wird
+
+Der Code kann diese Punkte nicht allein lösen. Jeder nennt, was fehlt und welchen offenen Punkt er auflöst.
+
+| Gebraucht | Von wem | Wofür |
+|---|---|---|
+| Herausgeberzertifikat für die Codesignatur (für `release.ps1`) | Projektinhaber | Ohne Signatur zeigt Windows SmartScreen „Unbekannter Herausgeber" und verlangt zusätzliche Klicks. Das ist die einzige Bestätigung, die über die normale Installationsabfrage hinausgeht. Punkt 12 |
+| Einmal die Windows-Sicherheitsabfrage auf dem Testrechner bestätigen | Nutzer am Testrechner | Echte Installation von 1.4.1, automatischer Start, Upgrade 1.4.0 → 1.4.1. Punkt 1 |
+| Testrechner oder Cloud-Maschine mit Windows und NVIDIA-Karte ab 8 GiB (für Bild ab 10 GiB, für Video ab 22,25 GiB) | Projektinhaber | Stille Ollama-Installation, Modelldownload und Textaufträge lassen sich auf 4 GiB nicht ausführen. Punkt 2 |
+| Testkonto auf vastgrasp.com (oder Staging) mit Geräterecht | Projektinhaber | Echte Kopplung und ein echter Auftrag von der Plattform. Punkt 7 |
+| `/v1/device/text-models` liefert zu jedem freigegebenen Digest den Modellnamen oder die Bezugsquelle | Plattform (Server) | Automatische Einrichtung von `ollama_text_v2`. Punkt 3 |
+| Entscheidung: Darf die App ein vorhandenes, zu altes Ollama selbst aktualisieren? | Projektinhaber | `ollama_text_v2` verlangt mindestens Ollama 0.12.6; auf dem Testrechner läuft 0.5.7. Die App installiert Ollama bisher nur, wenn es fehlt |
+| Für ComfyUI: feste Version, Bezugsquelle, Modellliste mit Adressen und Prüfsummen, Lizenzfreigabe der Modelle (FLUX, LTX) und, falls nötig, ein Zugangstoken | Projektinhaber | Automatische Einrichtung von `flux_image_v1` und `ltx_video_v1` unter Windows. Punkt 4 |
+| Entscheidung: Soll die App bei der Windows-Anmeldung starten und ohne offenen Browser-Tab weiterlaufen (Tray oder Hintergrunddienst)? | Projektinhaber | Ohne das nimmt das Gerät nur Aufträge an, solange der Tab offen ist. Punkt 5 |
+| Adresse der Seite „Meine Geräte" | Projektinhaber | Ziel der Weiterleitung nach der Kopplung. Punkt 6 |
+| Entscheidung: Bleibt der automatische Start als MSI-Custom-Action erlaubt? | Projektinhaber | Die README auf `main` schließt ausführbare Custom Actions aus. Ohne sie muss der Nutzer die App nach der Installation selbst starten. Punkt 8 |
+| Windows-Rechner oder CI mit WiX 3 und ein frisches Windows (VM) für die Abnahme | Projektinhaber | Freigabe-Build statt `wixl`-Testbuild, Abnahme ohne Altlasten. Punkte 8 und 12 |
+
+Ohne diese Punkte gilt: Auf Rechnern ohne passende Grafikkarte ist der Ablauf vollständig (nur CPU-Szenen, kein Download). Ab 8 GiB ist der Textpfad programmiert, aber nicht an echter Hardware geprüft. Bild und Video werden unter Windows nicht eingerichtet.
+
 ## MSI lokal nachbauen (WSL)
 
 ```sh
