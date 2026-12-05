@@ -174,6 +174,19 @@ Ergebnis: Auf dieser Karte ist jede Aufteilung langsamer als die CPU allein. Das
 
 Ein V1-Auftrag belegt mit seinem festen Kontext von 32768 rund 9 GiB. Das passt auch auf eine 8-GiB-Karte nicht ganz.
 
+### Kleines Modell, das ganz auf die Karte passt
+
+Gleicher Rechner, `qwen2.5:3b` (Q4_K_M, rund 2 GB), je 160 Token Ausgabe:
+
+| Lauf | Token/s | Speicher gesamt | davon Karte |
+|---|---|---|---|
+| Kontext 4096, nur CPU, 6 Threads | 10,9 | 2,3 GiB | 0 |
+| Kontext 4096, ganz auf der Karte | 16,3 | 2,7 GiB | 2,7 GiB |
+| Kontext 4096, ganz auf der Karte, 2 Threads | 16,5 | 2,7 GiB | 2,7 GiB |
+| Kontext 8192, ganz auf der Karte, 2 Threads | 15,6 | 2,9 GiB | 2,9 GiB |
+
+Liegt das Modell ganz auf der Karte, ist sie auch mit 4 GiB schneller als die CPU, mit nur 2 CPU-Threads und ohne RAM-Anteil. Eine 4-GiB-Karte lohnt sich also für ein Modell dieser Größe, nicht für `qwen2.5:7b`. Dafür fehlt eine Stufe der Plattform mit einem kleinen freigegebenen Modell; der Client lässt Karten unter 6 GiB bis dahin aus. Das Testmodell ist wieder gelöscht.
+
 ### Regel: welche Karte lohnt sich (`device_resources`)
 
 | Karte | Arbeitsspeicher | Textmodelle |
