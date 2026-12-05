@@ -218,6 +218,9 @@ def inventory(selected=None):
     if sys.platform == "win32":
         # NVML guards local text models. Media graphs stay with the Linux supervisor.
         profiles = [p for p in profiles if p in (TEXT, TEXT2, cpu_scene.PROFILE)]
+        # A downloaded model is offered once it has answered a local trial run.
+        import device_setup
+        profiles = device_setup.admitted(profiles, selected)
     devices = []
     if any(p not in (TEXT, TEXT2, cpu_scene.PROFILE) for p in profiles):
         try:

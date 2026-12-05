@@ -43,12 +43,13 @@ async function request(action){
  find("status").textContent=data.status;
  find("setup").textContent=data.setup;
  find("retry").hidden=!data.retry;
+ find("retry").textContent=data.link.startsWith("Widerruf")?"Widerruf wiederholen":"Erneut anmelden";
  find("pause").textContent=data.paused?"Fortsetzen":"Pause";
  find("pause").disabled=!data.running;
  find("stop").disabled=data.stopped;
  find("autostart").hidden=data.autostart===null;
  find("autostart").textContent=data.autostart?"Autostart ausschalten":"Autostart einschalten";
- find("forget").hidden=!data.paired;
+ find("forget").hidden=!data.paired||data.link.startsWith("Widerruf");
  find("note").textContent=data.note;
  return !data.stopped;
 }
@@ -59,7 +60,7 @@ async function refresh(action){
  catch {find("status").textContent="Gerätefenster geschlossen oder nicht erreichbar. Öffne die VastGrasp-App erneut.";find("pause").disabled=true;}
 }
 for (const action of ["retry","pause","stop","autostart"])find(action).onclick=()=>refresh(action);
-find("forget").onclick=()=>{if(confirm("Kopplung auf diesem Rechner löschen?"))refresh("forget");};
+find("forget").onclick=()=>{if(confirm("Dieses Gerät trennen? Der Geräteschlüssel wird auf der Plattform widerrufen und von diesem Rechner gelöscht."))refresh("forget");};
 refresh("status");
 </script></html>"""
 

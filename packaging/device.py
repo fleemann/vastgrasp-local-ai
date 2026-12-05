@@ -20,8 +20,12 @@ def main():
     add_work_options(parser)
     parser.add_argument("--background", action="store_true", help="Ohne Browserfenster starten (Autostart)")
     parser.add_argument("--quit", action="store_true", help="Den laufenden Geräteclient dieses Benutzers beenden")
+    parser.add_argument("--uninstall", action="store_true",
+                        help="Gerät trennen sowie Autostart, Einstellungen und Downloads dieses Benutzers entfernen")
     args = parser.parse_args()
     validate_options(parser, args, desktop=True)
+    if args.uninstall:
+        return remove_user_data()
     if args.quit:
         return quit_running()
     if args.check_text_model or args.install_text_model:
@@ -63,6 +67,36 @@ def quit_running():
         if not running:
             return
         time.sleep(.5)
+
+
+def remove_user_data():
+    """Run by the installer for the uninstalling user while the program files still exist."""
+    if sys.platform != "win32":
+        return
+    quit_running()
+    from device_link import SITES, Store, disconnect
+    for environment in SITES:
+        try:
+            store = Store(environment)
+        except (OSError, ValueError):
+            continue
+        try:
+            identity = store.load()
+            if identity:
+                try:
+                    # Without a confirmation the key is still destroyed here. The device list on the website removes the rest.
+                    disconnect(environment, identity["device_token"], timeout=5)
+                except Exception:
+                    pass
+        except (OSError, ValueError):
+            pass
+        finally:
+            try:
+                store.clear()
+            except OSError:
+                pass
+            store.close()
+    windows_startup.remove()
 
 
 if __name__ == "__main__":

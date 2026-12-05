@@ -1,12 +1,14 @@
 """Linux graphical launcher for browser pairing and supervised earning."""
 import os
+from http.client import HTTPException
 import threading
 from urllib.error import HTTPError
 from device_models import text_model
 
-from device_link import Store, pair, open_browser
+from device_link import Store, disconnect, pair, open_browser
 from device_supervisor import automatic
 
+REVOKE_RETRY = 60  # Seconds between automatic attempts to revoke the key.
 HELP = "https://github.com/fleemann/vastgrasp-local-ai#gekoppeltes-gerät-für-generierungsaufträge"
 
 
@@ -68,20 +70,41 @@ def session(environment, controls, show, paired=lambda identity: None, idle=Fals
                     continue
             if controls.stop.is_set():
                 break
+            if store.revoking():
+                # The key stays here until the platform confirms. No job is accepted in the meantime.
+                show("Widerruf läuft", "Der Geräteschlüssel wird auf der Plattform widerrufen.", False)
+                try:
+                    disconnect(environment, identity["device_token"])
+                except (OSError, HTTPException, RuntimeError, ValueError):
+                    show("Widerruf ausstehend", "Die Plattform hat den Widerruf noch nicht bestätigt. Dieser Rechner nimmt keine "
+                         "Aufträge mehr an. Der nächste Versuch folgt automatisch.", True)
+                    controls.connect.clear()
+                    for _ in range(REVOKE_RETRY):
+                        if controls.stop.is_set() or controls.connect.is_set():
+                            break
+                        controls.wait(1)
+                    controls.connect.clear()
+                    continue
+                store.forget()
+                identity = None
+                reconnect = True
+                paired(None)
+                show("Gerät getrennt", "Der Geräteschlüssel ist widerrufen und von diesem Rechner gelöscht. "
+                     "Für weitere Aufträge erneut koppeln.", True)
+                continue
             controls.forget.clear()
             paired(identity)
             show("Gekoppelt", "Prüfe Verbindung und Modelle.", False)
             outcome = automatic(environment, identity["device_token"], controls,
                                 lambda link, status: show(link, status, False), store=store)
-            if outcome in ("revoked", "forgotten"):
+            if outcome == "forgotten":
+                store.set_revoking()  # Survives a restart: an unconfirmed revocation never resumes earning.
+            elif outcome == "revoked":
                 store.forget()
                 identity = None
                 reconnect = True
                 paired(None)
-                if outcome == "revoked":
-                    show("Gerätezugang widerrufen", "Für weitere Aufträge erneut im Browser koppeln.", True)
-                else:
-                    show("Gerät getrennt", "Die Kopplung ist von diesem Rechner gelöscht. Für weitere Aufträge erneut koppeln.", True)
+                show("Gerätezugang widerrufen", "Für weitere Aufträge erneut im Browser koppeln.", True)
     finally:
         store.close()
 
@@ -190,6 +213,7 @@ def desktop(environment):
         def update():
             link.set_text(title)
             status.set_text(text)
+            retry.set_label("Widerruf wiederholen" if title.startswith("Widerruf") else "Erneut koppeln")
             retry.set_visible(can_connect)
             toggle.set_sensitive(title.startswith(("Verbunden", "Gekoppelt", "Verbindung wird")))
             return False

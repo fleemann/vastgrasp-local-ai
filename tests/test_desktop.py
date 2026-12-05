@@ -46,7 +46,7 @@ class Pairing(unittest.TestCase):
                 c.request("GET", path, headers={"Host":host})
                 reply = c.getresponse()
                 self.assertEqual(reply.status, expected)
-                self.assertEqual(reply.getheader("Location"), link.SITES["staging"][0]+"/" if expected == 303 else None)
+                self.assertEqual(reply.getheader("Location"), link.SITES["staging"][0]+"/#my-devices" if expected == 303 else None)
                 self.assertNotIn(CODE.encode(), reply.read())
                 c.close()
             def browser():

@@ -4,6 +4,7 @@ from ctypes import wintypes as W
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import sys
 import winreg
 
@@ -66,6 +67,25 @@ def autostart_enabled():
             return bool(winreg.QueryValueEx(key, NAME)[0])
     except OSError:
         return False
+
+
+def data_folder():
+    """Runtimes and models this client downloaded for the user. None if the location is not trustworthy."""
+    base = Path(os.environ.get("LOCALAPPDATA", ""))
+    return base / "VastGrasp" if base.is_absolute() and base.is_dir() else None
+
+
+def remove():
+    """Uninstall for this Windows user: autostart, settings and the client's own downloads."""
+    autostart("pilot", False)
+    for key in (KEY, KEY.rsplit(chr(92), 1)[0]):
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key)
+        except OSError:
+            pass  # Missing, or the parent still holds something else.
+    folder = data_folder()
+    if folder and folder.is_dir() and not folder.is_symlink():
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 class Instance:

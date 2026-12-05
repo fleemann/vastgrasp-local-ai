@@ -84,11 +84,26 @@ class WindowsStore:
         from device_link import credential
         self.put("pairing", credential(data))
 
-    def forget(self):
-        if not self.delete(self.prefix + "pairing", GENERIC, 0):
+    def remove(self, key):
+        if not self.delete(self.prefix + key, GENERIC, 0):
             code = C.get_last_error()
             if code != NOT_FOUND:
                 raise C.WinError(code)
+
+    def forget(self):
+        self.remove("revoke")
+        self.remove("pairing")
+
+    def clear(self):
+        """Uninstall: nothing of this environment stays in the user's credential store."""
+        for key in ("revoke", "pairing", "rest"):
+            self.remove(key)
+
+    def revoking(self):
+        return self.get("revoke") is not None
+
+    def set_revoking(self):
+        self.put("revoke", 1)
 
     def rest_left(self):
         return max(0, min(900, float(self.get("rest") or 0) - time.time()))

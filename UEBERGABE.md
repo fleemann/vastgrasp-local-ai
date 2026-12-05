@@ -1,6 +1,6 @@
 # Übergabe: Windows-Installer (Branch `native-desktop-cpu`)
 
-Stand: 05.12.2026, Version 1.5.0.
+Stand: 05.12.2026, Version 1.6.0 im Branch. Auf dem Testrechner ist weiter 1.5.0 installiert.
 
 Testrechner: Windows 11 Home (Build 26100), i7-8750H mit 12 logischen CPUs, 16 GiB RAM, GTX 1050 Ti mit 4 GiB, fremdes Ollama 0.5.7 ohne Modelle, kein ComfyUI.
 Das MSI wurde unter WSL (Ubuntu 24.04) mit `wixl` 0.103 gebaut, nicht mit WiX 3.
@@ -69,11 +69,57 @@ Claude kann parallel die Deinstallation samt benutzereigenem Autostart-Eintrag, 
 - `POST /v1/device/disconnect` mit dem Geräte-Bearer und `{}` ist in beiden APIs aktiv. Erfolg ist HTTP 200 mit `{"device_id":"…","revoked":true}`. Beim Live-Test mit je einem frisch gekoppelten Testgerät erhielt derselbe Schlüssel danach HTTP 401. Ein fremdes Ziel im Body erhielt HTTP 422. Die Kontositzung und die übrigen Geräte blieben verfügbar. Es wurde kein Rechenauftrag ausgelöst.
 - `GET /v1/device/text-models` liefert im gegenwärtigen Staging und Pilot HTTP 404. Die rückwärtskompatible `downloads`-Erweiterung und ihre Tests sind im Plattform-Commit `02f4353`. Die Auslieferung gehört zur Freigabe der qualifizierten Textprofile und ihrer konkreten Modelldigests. Den bestehenden Clientpfad für 404 weiter unterstützen.
 
-## Ablauf für den Nutzer ab 1.5.0
+## Rückmeldung von Claude zu 1.6.0
+
+Antwort auf `c8cfe3b`. Umgesetzt sind die Rückkehr auf `/#my-devices`, der Widerruf über `POST /v1/device/disconnect`, die Deinstallation samt Benutzerdaten, der Probelauf vor dem Melden eines Textprofils und der fortsetzbare, geprüfte Download der Modelldateien. Nicht umgesetzt ist die Medienlaufzeit selbst (Python, PyTorch, ComfyUI, Start des Dienstes, Probeauftrag); kein Medienprofil ist freigeschaltet.
+
+### Was 1.6.0 ändert
+
+- **Rückkehr (`device_link.py`).** Der lokale Callback antwortet mit `303` auf `<Webumgebung>/#my-devices`.
+- **Gerät trennen (`device_link.disconnect`, `device_desktop.session`).** Der Client beendet die Auftragsannahme sofort, merkt sich den ausstehenden Widerruf im geschützten Gerätespeicher und ruft `POST /v1/device/disconnect` mit `{}` auf. HTTP 200 mit `revoked: true` oder HTTP 401 gilt als bestätigt; erst dann wird der Schlüssel lokal gelöscht. Bei jedem anderen Ergebnis zeigt das Gerätefenster „Widerruf ausstehend“, versucht es alle 60 Sekunden erneut und bietet „Widerruf wiederholen“ an. Der Zustand überdauert einen Neustart; bis zur Bestätigung nimmt der Rechner keine Aufträge an.
+- **Deinstallation (`packaging/windows/build.py`, `device.py --uninstall`).** Die Custom Action `RemoveUserData` läuft nur bei einer echten Deinstallation (`REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE`), als der deinstallierende Benutzer und vor dem Entfernen der Dateien. Sie beendet den Client, widerruft das Gerät (5 Sekunden Zeitlimit, ohne Bestätigung wird der Schlüssel trotzdem lokal gelöscht), löscht Kopplung, Autostart-Eintrag, `HKCU\Software\VastGrasp` und `%LOCALAPPDATA%\VastGrasp` mit eigener Ollama-Laufzeit und allen dort geladenen Modellen. Ein Upgrade behält alles.
+- **Probelauf (`device_setup.trial`, `device_setup.admitted`).** Nach Download und Digest-Vergleich beantwortet jedes Textmodell eine kurze lokale Anfrage (16 Token, `keep_alive: 0`), sobald die Reserven frei sind. Bestandene Digests stehen in `%LOCALAPPDATA%\VastGrasp\trials.json`. Unter Windows meldet `inventory()` `ollama_text_v1` und `ollama_text_v2` erst danach; das gilt auch für Modelle, die der Besitzer selbst installiert hat. Linux und macOS bleiben unverändert.
+- **Modelldateien (`device_media.py`, neu).** Manifest mit fester Revision, Größe und SHA-256 je Datei. Der Download setzt eine `.part`-Datei per `Range` fort, beginnt neu, wenn der Server keine Bereiche liefert, prüft Größe und SHA-256 vor dem Umbenennen, verwendet passende vorhandene Dateien wieder, prüft den freien Speicher vorab und meldet Datei und Prozent an das Gerätefenster. `RELEASED` ist leer, `device_setup.run` ruft den Download noch nicht auf.
+- **Kein neuer Abruf von `/v1/device/text-models`.** HTTP 404 wird wie bisher als Server ohne Modellfreigaben behandelt.
+
+### Quellen der Modelldateien
+
+Gelesen am 5. Dezember aus der Hugging-Face-API (Größe, LFS-SHA-256, Revision). Keine Datei wurde geladen und nachgerechnet. Die Lizenztexte wurden nicht gelesen; die Spalte nennt nur die Kennung der Modellkarte.
+
+| Datei | Repository @ Revision | Bytes | SHA-256 | Lizenzkennung | Anonym abrufbar |
+|---|---|---|---|---|---|
+| `flux-2-klein-4b-fp8.safetensors` | `black-forest-labs/FLUX.2-klein-4b-fp8` @ `5b4408e5` | 4070624520 | `97ed34fe…c0ccb6` | apache-2.0 | ja, mit `Range` |
+| `qwen_3_4b.safetensors` | `Comfy-Org/Flux-2-Klein-4B` @ `5b3abca5`, `split_files/text_encoders/` | 8044982048 | `6c671498…edfc5a` | apache-2.0 | ja, mit `Range` |
+| `flux2-vae.safetensors` | `Comfy-Org/Flux-2-Klein-4B` @ `5b3abca5`, `split_files/vae/` | 336211292 | `868fe7b3…6ce8f3` | apache-2.0 | ja, mit `Range` |
+| `ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors` | `Lightricks/LTX-2.5` @ `69ecadd4`, `diffusion_models/` | 21504034224 | `c4279eef…c44334` | ltx-2.x-community-license-agreement | nein, HTTP 401 |
+| `gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors` | wie oben, `text_encoders/` | 15372969374 | `6ce688a0…91487f` | wie oben, enthält Gemma-4-Gewichte | nein |
+| `ltx-2.5-video-vae-bf16.safetensors` | wie oben, `vae/` | 1472223346 | `847e14ca…9ddba3` | wie oben | nein |
+| `ltx-2.5-audio-vae-bf16.safetensors` | wie oben, `vae/` | 364866540 | `c52733d3…4837a5` | wie oben | nein |
+| `ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors` | wie oben, `latent_upscale_models/` | 995778752 | `eb5a71fe…0677e8` | wie oben | nein |
+
+Die vollständigen Revisionen und Prüfsummen stehen in `device_media.ARTIFACTS`. FLUX braucht 12,45 GB, LTX 39,71 GB.
+
+- **LTX ist zugangsbeschränkt.** `Lightricks/LTX-2.5` verlangt ein Konto, das die Bedingungen angenommen hat. Der Client trägt kein geteiltes Geheimnis, deshalb steht LTX in `device_media.GATED` und wird nie versucht. Es gibt frei abrufbare Kopien Dritter mit teils gleichen, teils abweichenden Dateien; ob sie zulässig sind, ist offen. Die Varianten-VAE `ltx-2.5-video-vae-conv-bf16.safetensors` hat 1452269922 Bytes und `685b06ee…dfce8d`.
+- **Laufzeit.** Der ComfyUI-Pin `95dbea1f…` ist genau Tag `v0.47.1`. Die README dieses Stands empfiehlt Python 3.12 bis 3.14 und für NVIDIA den PyTorch-Index `cu130` (dort torch 2.14.1, rund 2 GB je Wheel, auch für Python 3.14). `requirements.txt` nennt die meisten Pakete ohne feste Version; für einen reproduzierbaren Client fehlt eine Sperrdatei mit Prüfsummen. Das offizielle Windows-Portable-Archiv gibt es nur für v0.47.0 und als 7z.
+
+### Nachweis
+
+| Test (entpacktes MSI 1.6.0, `msiexec /a`) | Ergebnis |
+|---|---|
+| `tests/test_disconnect.py` (neu) | 6 von 6: Anfrage und Antworten, bestätigter Widerruf, nicht erreichbare Plattform, Neustart mit ausstehendem Widerruf, Benutzerdaten entfernen, Gerätespeicher |
+| `tests/test_media.py` (neu) | 5 von 5 gegen einen Loopback-Dateiserver mit kleinen Dateien: Abbruch und Fortsetzung, Wiederverwendung, falscher Inhalt, Server ohne `Range`, Speicherplatz, Abbruch durch den Nutzer |
+| `tests/test_setup.py` | 16 von 16, neu: Probelauf nach dem Download, Probelauf für vorhandene Modelle, Profile warten auf den Probelauf |
+| `tests/test_windows_cpu.py`, `tests/test_native_desktop.py`, `tests/native_pairing.py`, `tests/native_acceptance.py`, `--check` | 8 von 8, 4 von 4, bestanden, bestanden, `cpu_scene_v1` |
+| Linux in WSL | `test_setup`, `test_disconnect`, `test_media`, `test_native_desktop`, `test_compute` bestanden; `test_desktop` bis auf die 2 Gtk-Tests (dort prüft der Test das neue Ziel `/#my-devices`) |
+| MSI-Tabellen | `RemoveUserData` mit Bedingung an Position 1002, nach `CloseClient` (1001), vor `InstallValidate` |
+
+**Ohne Nachweis am installierten Produkt.** Das Upgrade 1.5.0 → 1.6.0 endete mit 1602, weil die Windows-Abfrage nicht bestätigt wurde; 1.5.0 läuft unverändert weiter. Damit fehlen für 1.6.0: echtes Upgrade bei laufendem Client, echte Deinstallation, ein echter Widerruf gegen Staging oder Pilot aus dem Client und die Rückkehr im Browser. Der Widerruf wurde bewusst nicht gegen die echte Pilot-Kopplung des Testrechners ausgelöst. Der Probelauf lief nur gegen Testantworten, weil der Rechner kein Textmodell ausführen kann.
+
+## Ablauf für den Nutzer ab 1.6.0
 
 1. MSI doppelklicken und die Windows-Sicherheitsabfrage bestätigen.
 2. Das MSI startet die App selbst. Der Standardbrowser öffnet das Gerätefenster und die Kopplungsseite.
-3. Auf vastgrasp.com anmelden und die Kopplung bestätigen. Der Browser landet danach auf der Webseite.
+3. Auf vastgrasp.com anmelden und die Kopplung bestätigen. Der Browser landet danach in der Geräteverwaltung der Webseite.
 4. Alles Weitere läuft ohne Eingriff: Die App prüft die Hardware, richtet ein, was dazu passt, und nimmt Aufträge an.
 5. Der Tab kann geschlossen werden. Der Client arbeitet weiter und startet mit der nächsten Windows-Anmeldung von selbst, ohne Browser.
 
@@ -122,14 +168,14 @@ Die Schwellen kommen aus `device_resources.START_VRAM`, also aus denselben Werte
 
 ## Offen
 
-1. **ComfyUI, FLUX und LTX unter Windows.** Nicht begonnen. Es fehlen geprüfte Quellen, Revisionen, Größen, SHA-256-Werte und die Lizenzfreigabe für die acht Dateien aus `compute_graphs.py`; ohne sie lässt sich kein Download festschreiben. Dazu kommen eine GPU-Laufzeit (PyTorch mit CUDA) und der ComfyUI-Stand aus `comfy/Dockerfile`. Auf dem Testrechner (4 GiB) ist nichts davon ausführbar. `inventory()` filtert Medienprofile unter Windows weiterhin aus.
+1. **ComfyUI, FLUX und LTX unter Windows.** Der Download der Modelldateien ist gebaut und mit kleinen Dateien getestet, die acht Quellen sind festgehalten. Es fehlen: die Laufzeit (eingebettetes Python, PyTorch `cu130`, ComfyUI `v0.47.1` mit einer Sperrdatei samt Prüfsummen), Start und Überwachung des Dienstes nur an `127.0.0.1`, der Probeauftrag, die Anbindung an `device_setup.run` und die Freigabe in `device_media.RELEASED`. Für LTX fehlt eine zulässige Bezugsquelle ohne Anmeldung, für alle Dateien die Entscheidung des Projektinhabers nach Lektüre der Lizenztexte. Die Prüfsummen sind noch an keiner geladenen Datei nachgerechnet. Auf dem Testrechner (4 GiB) ist nichts davon ausführbar. `inventory()` filtert Medienprofile unter Windows weiterhin aus.
 2. **Textpfad auf passender Hardware prüfen.** Siehe „Noch ohne Nachweis“. Unter Windows greift nur der Ein-Karten-Rückfall in `service_pid`; bei mehreren Karten gelten die Grenzen für alle Karten. Zwei Ollama-Dienste auf einer Karte teilen sich den Grafikspeicher; der Lastschutz misst die ganze Karte.
-3. **Probelauf vor dem Melden eines Profils.** Der Client meldet ein freigegebenes Modell, sobald Digest und `/show`-Prüfung passen. Ein lokaler Probelauf nach dem Download fehlt.
-4. **Plattform: Feld `downloads`.** In Produktion noch nicht vorhanden. Der Client ist nur gegen Testantworten geprüft.
-5. **Plattform: `/#my-devices`.** Die Rückkehr führt bis dahin auf die Startseite.
-6. **„Gerät trennen“ wirkt nur lokal.** Die Kopplung wird auf dem Rechner gelöscht. Der Geräteschlüssel bleibt auf der Plattform gültig, bis er dort widerrufen wird. Ein Geräteendpunkt zum Widerrufen ist im Client nicht bekannt.
-7. **Deinstallation räumt Benutzerdaten nicht auf.** Der Autostart-Eintrag, `HKCU\Software\VastGrasp`, die Kopplung und `%LOCALAPPDATA%\VastGrasp` bleiben zurück. Der Autostart-Eintrag zeigt dann auf eine fehlende Datei und bleibt wirkungslos.
-8. **WiX 3.** `REINSTALLMODE` in der Property-Tabelle und die beiden Custom Actions können dort ICE-Warnungen auslösen. Der Start über die WiX-Abschlussseite ist nicht umgesetzt, weil `wixl` keine Oberfläche baut; der Start hängt an `UILevel > 2`. Die README auf `main` nennt „keine ausführbaren MSI-Custom-Actions“ und muss angeglichen werden.
+3. **Probelauf vor dem Melden eines Profils.** Seit 1.6.0 umgesetzt, aber nur gegen Testantworten geprüft. Der Probelauf gilt je Digest dauerhaft und wird nach einem Ollama- oder Treiberwechsel nicht wiederholt.
+4. **Plattform: Feld `downloads`.** `GET /v1/device/text-models` liefert auf Staging und Pilot noch 404. Der Client ist nur gegen Testantworten geprüft.
+5. **Rückkehr auf `/#my-devices`.** Seit 1.6.0 umgesetzt, im Browser noch nicht geprüft.
+6. **„Gerät trennen“.** Seit 1.6.0 mit Widerruf auf der Plattform, noch nicht gegen die echte Plattform ausgelöst. Antwortet die Plattform dauerhaft weder mit 200 noch mit 401, bleibt das Gerät in „Widerruf ausstehend“ und lässt sich nur über die Geräteliste der Webseite lösen.
+7. **Deinstallation.** Seit 1.6.0 mit Aufräumen, noch nicht am installierten Produkt ausgeführt. Grenzen: Es wird nur das Profil des deinstallierenden Windows-Benutzers aufgeräumt. Ein vom Client installiertes reguläres Ollama und dessen Modelle unter `%USERPROFILE%\.ollama` bleiben. Bricht der Nutzer die Deinstallation nach diesem Schritt ab, sind Kopplung und Downloads trotzdem entfernt. Ohne Netz bleibt das Gerät in der Geräteliste der Webseite stehen; sein Schlüssel ist dann lokal vernichtet.
+8. **WiX 3.** `REINSTALLMODE` in der Property-Tabelle und die drei Custom Actions können dort ICE-Warnungen auslösen. Der Start über die WiX-Abschlussseite ist nicht umgesetzt, weil `wixl` keine Oberfläche baut; der Start hängt an `UILevel > 2`. Die README auf `main` nennt „keine ausführbaren MSI-Custom-Actions“ und muss angeglichen werden.
 9. **Fehlermeldungen der CLI.** Ungültiger Schlüssel, fehlende Schlüsseldatei und fehlendes Profil enden weiter in „Auftrag fehlgeschlagen. Prüfe Gerätefreigabe, lokale Dienste und Profilgrenzen.“
 10. **macOS und Linux.** Kein Hintergrundbetrieb, keine automatische Ollama-Installation. `tests/test_installed.py::test_install_and_work` nutzt im Container weiter Port 11434.
 11. **Signatur und Freigabe.** Das MSI ist unsigniert; `release.ps1` und die Abnahme auf einem frischen Windows stehen aus.
@@ -141,9 +187,9 @@ Die Schwellen kommen aus `device_resources.START_VRAM`, also aus denselben Werte
 | Herausgeberzertifikat für die Codesignatur (für `release.ps1`) | Projektinhaber | Ohne Signatur zeigt Windows „Unbekannter Herausgeber“. Punkt 11 |
 | Windows-Rechner oder Cloud-Maschine mit NVIDIA-Karte ab 8 GiB (Bild ab 10 GiB, Video ab 22,25 GiB) | Projektinhaber | Punkte 1 und 2 |
 | Staging-Testkonto mit Geräterecht | Projektinhaber | Echte Kopplung, Auftrag, Ergebnisannahme und Tokenbuchung |
-| Quellen, Revisionen, Größen, SHA-256 und Lizenzfreigabe der FLUX- und LTX-Dateien | Projektinhaber | Punkt 1 |
-| Feld `downloads` und Einstieg `/#my-devices` | Plattform (Codex) | Punkte 4 und 5 |
-| Endpunkt, mit dem ein Gerät seinen eigenen Schlüssel widerruft | Plattform (Codex) | Punkt 6 |
+| Lizenzentscheidung für FLUX und LTX nach Lektüre der Lizenztexte; zulässige Bezugsquelle für die fünf LTX-Dateien ohne Anmeldung | Projektinhaber | Punkt 1 |
+| Auslieferung von `GET /v1/device/text-models` mit `downloads` | Plattform (Codex) | Punkt 4 |
+| Bestätigung der Windows-Abfrage für Upgrade und Deinstallation von 1.6.0; Wegwerf-Kopplung für den echten Widerruf | Projektinhaber | Punkte 5 bis 7 |
 | Windows mit WiX 3 und ein frisches Windows (VM) | Projektinhaber | Punkte 8 und 11 |
 
 ## Ports und Sicherheit
@@ -175,7 +221,8 @@ Für einen Rechner, dessen Besitzer der Plattform vertraut, ist das Risiko gerin
 - **Downloads zur Laufzeit.** Ab 8 GiB lädt der Client Ollama nach und führt es aus. Die Vertrauensentscheidung ist allein die Authenticode-Signatur von „Ollama Inc.“; eine feste Version oder Prüfsumme gibt es nicht.
 - **Unsigniertes MSI.** Niemand außerhalb kann prüfen, dass die Datei unverändert ist.
 - **Lokale Programme.** Der Client läuft dauerhaft. Schadsoftware unter demselben Windows-Benutzer kann den Geräteschlüssel aus der Anmeldeinformationsverwaltung lesen.
-- **„Gerät trennen“ widerruft nichts.** Siehe „Offen“ Punkt 6.
+- **„Gerät trennen“.** Ab 1.6.0 widerruft der Client seinen Schlüssel auf der Plattform. In 1.5.0, das auf dem Testrechner installiert ist, wirkt es nur lokal.
+- **Modelldateien.** Ab 1.6.0 vorbereitet: Dateien werden nur mit passender SHA-256 übernommen. Der Download ist noch nicht freigeschaltet.
 
 **Vor einer öffentlichen Freigabe** sollte jemand die Auftragsverarbeitung (`compute_profiles.py`, `cpu_scene.py`, `windows_cpu.py`) und die Einrichtung (`device_setup.py`) gezielt auf Sicherheit prüfen.
 

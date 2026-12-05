@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import time
+from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit, parse_qs
 
 from device_http import PILOT, STAGING, exchange
@@ -19,6 +20,7 @@ from device_http import PILOT, STAGING, exchange
 SITES = {"pilot": ("https://vastgrasp.com", PILOT),
          "staging": ("https://vastgrasp-web-production.up.railway.app", STAGING)}
 CALLBACK = "/vastgrasp/callback"
+RETURN = "/#my-devices"  # Device management of the web environment that was used for pairing.
 
 
 def credential(row):
@@ -102,8 +104,23 @@ class Store:
                     pass
 
     def forget(self):
+        try:
+            os.unlink("revoke.json", dir_fd=self.directory)
+        except FileNotFoundError:
+            pass
         os.unlink(self.name, dir_fd=self.directory)
         os.fsync(self.directory)
+
+    def revoking(self):
+        """The owner disconnected this device and the platform has not confirmed the revocation yet."""
+        try:
+            os.close(self.open("revoke.json", os.O_RDONLY))
+        except FileNotFoundError:
+            return False
+        return True
+
+    def set_revoking(self):
+        self.write("revoke.json", True)
 
     def close(self):
         if self.lock is not None:
@@ -113,6 +130,19 @@ class Store:
 
 if sys.platform == "win32":
     from windows_store import WindowsStore as Store
+
+
+def disconnect(environment, token, *, send=exchange, timeout=10):
+    """Revoke this device's own key on the platform. Returns once the key is no longer valid there."""
+    try:
+        reply = send(SITES[environment][1] + "/v1/device/disconnect", {}, token=token, timeout=timeout, limit=4096)
+    except HTTPError as exc:
+        exc.close()
+        if exc.code == 401:
+            return  # Already revoked, for example from the device list on the website.
+        raise
+    if reply.get("revoked") is not True:
+        raise ValueError("Ungültige Antwort auf den Widerruf.")
 
 
 def challenge(verifier):
@@ -187,7 +217,7 @@ def pair(environment, *, launch=open_browser, redeem=exchange, timeout=300, tick
                 ok = code is not None and time.monotonic() < deadline
                 # The pairing tab continues on the website. no-referrer keeps the one-time code out of that request.
                 body = b"Kopplung empfangen. Weiter auf der VastGrasp-Webseite." if ok else b"Ungueltiger Aufruf."
-                status = b"303 See Other\r\nLocation: " + reader.encode("ascii") + b"/" if ok else b"400 Bad Request"
+                status = b"303 See Other\r\nLocation: " + (reader + RETURN).encode("ascii") if ok else b"400 Bad Request"
                 try:
                     conn.sendall(b"HTTP/1.0 "+status+b"\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\n"
                                  b"Referrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'\r\n\r\n"+body)

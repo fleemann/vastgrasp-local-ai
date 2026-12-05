@@ -1,5 +1,6 @@
 """Hardware-matched automatic setup. Runs on every platform without touching local services."""
 from contextlib import ExitStack
+import json
 import os
 from pathlib import Path
 import sys
@@ -110,10 +111,10 @@ class ApprovedModels(unittest.TestCase):
     def reply(self, **extra):
         return {"models": {"flash": [self.GOOD], "pro": [self.GOOD], "owner_tutor": []}, **extra}
 
-    def pull(self, reply, local_digest, version=(0, 12, 6), tags=None):
+    def pull(self, reply, local_digest, version=(0, 12, 6), tags=None, answer={"done": True, "eval_count": 3}):
         calls = []
         tags = {} if tags is None else tags
-        def exchange(url, body=None, token=None, timeout=0):
+        def exchange(url, body=None, token=None, timeout=0, limit=0):
             calls.append((url.rsplit("/", 1)[1], body))
             if url.endswith("/text-models"):
                 self.assertEqual(token, "dev_token")
@@ -121,10 +122,14 @@ class ApprovedModels(unittest.TestCase):
             if url.endswith("/pull"):
                 tags[body["model"]] = local_digest
                 return {"status": "success"}
+            if url.endswith("/chat"):
+                return dict(answer)
             return {"models": [{"name": name, "digest": digest} for name, digest in tags.items()]}
         lines = []
         setup.rejected.clear()
-        with patch.object(setup, "exchange", exchange), patch.object(setup, "ollama_version", return_value=version), \
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.object(setup, "trials_file", return_value=Path(folder) / "trials.json"), \
+             patch.object(setup, "exchange", exchange), patch.object(setup, "ollama_version", return_value=version), \
              patch.object(device_models, "reserves", return_value=""), patch.object(setup, "remove_model") as remove, \
              patch.object(setup, "upgrade", return_value="restart") as upgrade:
             first = setup.approved_models(lines.append, threading.Event(), "http://127.0.0.1:9", "dev_token")
@@ -136,6 +141,9 @@ class ApprovedModels(unittest.TestCase):
         first, second, calls, remove, upgrade, lines = self.pull(self.reply(downloads=downloads), self.GOOD)
         self.assertEqual((first, second), (True, True))
         self.assertEqual([body for kind, body in calls if kind == "pull"], [{"model": "qwen3:8b", "stream": False}])
+        # One trial run for the model that serves every role. The second pass finds it proven.
+        self.assertEqual([body["model"] for kind, body in calls if kind == "chat"], ["qwen3:8b"])
+        self.assertEqual([body["keep_alive"] for kind, body in calls if kind == "chat"], [0])
         remove.assert_not_called()
         upgrade.assert_not_called()
 
@@ -144,6 +152,7 @@ class ApprovedModels(unittest.TestCase):
         first, second, calls, remove, upgrade, lines = self.pull(self.reply(downloads=downloads), self.OTHER)
         self.assertEqual((first, second), (False, True))
         self.assertEqual(len([1 for kind, body in calls if kind == "pull"]), 1)
+        self.assertFalse([1 for kind, body in calls if kind == "chat"])
         remove.assert_called_once_with("qwen3:8b")
         self.assertIn("stimmt nicht mit der Freigabe überein", lines[-1])
 
@@ -155,6 +164,29 @@ class ApprovedModels(unittest.TestCase):
             self.assertEqual((first, second), (True, True))
             self.assertFalse([1 for kind, body in calls if kind == "pull"])
 
+    def test_installed_approved_model_needs_its_trial_run(self):
+        # Installed by the owner under another name. No download, but the same trial before it is offered.
+        first, second, calls, remove, upgrade, lines = self.pull(self.reply(), self.GOOD, tags={"own": self.GOOD})
+        self.assertEqual((first, second), (True, True))
+        self.assertEqual([body["model"] for kind, body in calls if kind == "chat"], ["own"])
+        with self.assertRaises(RuntimeError):
+            self.pull(self.reply(), self.GOOD, tags={"own": self.GOOD}, answer={"done": True, "eval_count": 0})
+
+    def test_profiles_wait_for_the_trial_run(self):
+        selected = {"flash": ("qwen3:8b", self.GOOD), "pro": ("big", self.OTHER)}
+        tags = {setup.MODEL: "c" * 64, "qwen3:8b": self.GOOD, "big": self.OTHER}
+        every = ["cpu_scene_v1", setup.TEXT, setup.TEXT2]
+        with tempfile.TemporaryDirectory() as folder, patch.object(setup, "installed_digests", return_value=tags):
+            target = Path(folder) / "trials.json"
+            with patch.object(setup, "trials_file", return_value=target):
+                self.assertEqual(setup.admitted(every, selected), ["cpu_scene_v1"])
+                target.write_text(json.dumps(["c" * 64, self.GOOD]))
+                self.assertEqual(setup.admitted(every, selected), ["cpu_scene_v1", setup.TEXT])
+                target.write_text(json.dumps(["c" * 64, self.GOOD, self.OTHER]))
+                self.assertEqual(setup.admitted(every, selected), every)
+            with patch.object(setup, "trials_file", return_value=None):  # Systems without automatic setup.
+                self.assertEqual(setup.admitted(every, selected), every)
+
     def test_old_service_is_upgraded_before_any_pull(self):
         downloads = {self.GOOD: {"ollama_name": "qwen3:8b"}}
         first, second, calls, remove, upgrade, lines = self.pull(self.reply(downloads=downloads), self.GOOD, version=(0, 5, 7))
@@ -163,7 +195,7 @@ class ApprovedModels(unittest.TestCase):
 
     def test_setup_waits_for_pairing_then_restarts_on_a_new_service_address(self):
         access = iter([{}, {"origin": "http://127.0.0.1:9", "token": "dev_token"}])
-        with patch.object(device_models, "text_model", return_value="ok"), \
+        with patch.object(device_models, "text_model", return_value="ok"), patch.object(setup, "trials_file", return_value=None), \
              patch.object(setup, "approved_models", return_value="restart") as approved:
             lines = []
             stop = threading.Event()

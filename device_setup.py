@@ -210,6 +210,64 @@ def remove_model(name):
         pass
 
 
+def trials_file():
+    """Digests that passed a local trial run. None where the client does not set models up itself."""
+    folder = settings.data_folder() if settings else None
+    return folder / "trials.json" if folder else None
+
+
+def proven():
+    try:
+        data = json.loads(trials_file().read_text(encoding="ascii"))
+        return {digest for digest in data if isinstance(digest, str)} if isinstance(data, list) else set()
+    except (OSError, ValueError, AttributeError):
+        return set()
+
+
+def trial(name, digest, profile, report):
+    """One short local generation. A text profile is offered only after its models answered here."""
+    from device_models import reserves
+    target = trials_file()
+    if target is None or digest in proven():
+        return
+    if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+        raise ValueError("Unbekanntes lokales Modell.")
+    reason = reserves(profile)
+    if reason:
+        raise RuntimeError(reason.replace("Der Modelldownload", "Der Probelauf"))
+    report(f"Probelauf mit {name}.")
+    reply = exchange(OLLAMA + "/chat", {"model": name, "stream": False, "keep_alive": 0,
+                                         "messages": [{"role": "user", "content": "Antworte mit einem Wort: bereit."}],
+                                         "options": {"num_predict": 16, "num_ctx": 2048}}, timeout=900, limit=1024**2)
+    if reply.get("done") is not True or type(reply.get("eval_count")) is not int or reply["eval_count"] < 1:
+        raise RuntimeError(f"Der Probelauf mit {name} lieferte keine Antwort.")
+    if installed_digests().get(name) != digest:
+        raise ValueError("Das Modell hat sich während des Probelaufs geändert.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staged = target.with_suffix(".tmp")
+    staged.write_text(json.dumps(sorted(proven() | {digest})), encoding="ascii")
+    os.replace(staged, target)
+
+
+def admitted(profiles, selected=None):
+    """Drop text profiles whose local models have no successful trial run yet."""
+    if trials_file() is None or not {TEXT, TEXT2} & set(profiles):
+        return profiles
+    done = proven()
+    try:
+        installed = installed_digests()
+    except (OSError, ValueError, TypeError, KeyError):
+        installed = {}
+    keep = []
+    for profile in profiles:
+        if profile == TEXT and installed.get(MODEL) not in done:
+            continue
+        if profile == TEXT2 and selected is not None and any(binding[1] not in done for binding in selected.values()):
+            continue
+        keep.append(profile)
+    return keep
+
+
 def approved_models(report, stop, origin, token):
     """Pull the platform-approved text models this device lacks. True once nothing is left to do."""
     from device_models import reserves
@@ -221,12 +279,16 @@ def approved_models(report, stop, origin, token):
             return True  # Pre-discovery server.
         raise
     models, downloads = reply.get("models"), reply.get("downloads")
-    if not isinstance(models, dict) or not isinstance(downloads, dict):
-        return True  # No sources named. Models that are already installed are still discovered.
+    if not isinstance(models, dict):
+        return True
+    if not isinstance(downloads, dict):
+        downloads = {}  # No sources named. Models that are already installed are still discovered.
     installed = installed_digests()
     wanted = []
+    approved = {}
     for role in ROLES:
         digests = [d for d in models.get(role) or [] if isinstance(d, str) and re.fullmatch(r"[a-f0-9]{64}", d)]
+        approved[role] = digests
         if any(digest in installed.values() for digest in digests):
             continue
         for digest in digests:
@@ -236,9 +298,7 @@ def approved_models(report, stop, origin, token):
                 if (name, digest) not in wanted:
                     wanted.append((name, digest))
                 break
-    if not wanted:
-        return True
-    version = ollama_version()
+    version = ollama_version() if wanted else MINIMUM
     if version is None or version < MINIMUM:
         return upgrade(report, stop)
     for name, digest in wanted:
@@ -254,7 +314,18 @@ def approved_models(report, stop, origin, token):
             remove_model(name)
             report(f"Das geladene Modell {name} stimmt nicht mit der Freigabe überein und wurde entfernt.")
             return False
-    report("Die freigegebenen Textmodelle sind eingerichtet.")
+    # The supervisor binds each role to the first approved digest that is installed. Those get the trial run.
+    installed = installed_digests()
+    bound = False
+    for role in ROLES:
+        for digest in approved[role]:
+            name = next((n for n in sorted(installed) if installed[n] == digest), None)
+            if name:
+                trial(name, digest, TEXT2, report)
+                bound = True
+                break
+    if wanted or bound:
+        report("Die freigegebenen Textmodelle sind eingerichtet.")
     return True
 
 
@@ -284,7 +355,10 @@ def run(report, stop, platform=None):
                     settings.put("OllamaManaged", 1)
             if not legacy:
                 report(f"Textmodell {MODEL} wird geprüft und bei Bedarf geladen (rund 5 GB).")
-                report(text_model(install=True))
+                message = text_model(install=True)
+                if trials_file() is not None:
+                    trial(MODEL, installed_digests().get(MODEL), TEXT, report)
+                report(message)
                 legacy = True
             if not approved:
                 access = platform()
