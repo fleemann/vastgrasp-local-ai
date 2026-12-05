@@ -113,7 +113,11 @@ Die vollständigen Revisionen und Prüfsummen stehen in `device_media.ARTIFACTS`
 | Linux in WSL | `test_setup`, `test_disconnect`, `test_media`, `test_native_desktop`, `test_compute` bestanden; `test_desktop` bis auf die 2 Gtk-Tests (dort prüft der Test das neue Ziel `/#my-devices`) |
 | MSI-Tabellen | `RemoveUserData` mit Bedingung an Position 1002, nach `CloseClient` (1001), vor `InstallValidate` |
 
-**Ohne Nachweis am installierten Produkt.** Das Upgrade 1.5.0 → 1.6.0 endete mit 1602, weil die Windows-Abfrage nicht bestätigt wurde; 1.5.0 läuft unverändert weiter. Damit fehlen für 1.6.0: echtes Upgrade bei laufendem Client, echte Deinstallation, ein echter Widerruf gegen Staging oder Pilot aus dem Client und die Rückkehr im Browser. Der Widerruf wurde bewusst nicht gegen die echte Pilot-Kopplung des Testrechners ausgelöst. Der Probelauf lief nur gegen Testantworten, weil der Rechner kein Textmodell ausführen kann.
+**Ohne Nachweis am installierten Produkt.** Das Upgrade 1.5.0 → 1.6.0 endete mit 1602, weil die Windows-Abfrage nicht bestätigt wurde; 1.5.0 läuft unverändert weiter. Damit fehlen für 1.6.0: echtes Upgrade bei laufendem Client, echte Deinstallation, ein echter Widerruf gegen Staging oder Pilot aus dem Client und die Rückkehr im Browser. Der Widerruf wurde bewusst nicht gegen die echte Pilot-Kopplung des Testrechners ausgelöst. Der Probelauf lief zusätzlich mit einem echten Modell auf der CPU, siehe unten.
+
+**Probelauf mit echtem Modell (CPU).** Auf dem Testrechner gegen das vorhandene Ollama 0.5.7 mit `qwen2.5:0.5b` als Stellvertreter für das Textmodell: Vor dem Probelauf meldet `admitted()` nur `cpu_scene_v1`. Mit den echten Reserven lehnt `trial()` ab („Der Probelauf benötigt 8 GiB verfügbaren RAM“). Mit überbrückter Reservenprüfung antwortet das Modell in 9,3 Sekunden, der Digest steht in `trials.json`, und `admitted()` meldet danach `ollama_text_v1`. Direkt nach dem Lauf führte `/api/ps` das Modell trotz `keep_alive: 0` noch als geladen; ob Ollama es kurz darauf entlädt, wurde nicht abgewartet. Das Testmodell ist wieder entfernt. Nicht geprüft bleibt der Lauf mit `qwen2.5:7b` und mit echten GPU-Reserven.
+
+**FLUX-Quellen ohne Anmeldung.** Alle drei Adressen aus `device_media.ARTIFACTS` antworten ohne Zugangsdaten mit HTTP 206 auf eine `Range`-Anfrage, die gemeldete Gesamtgröße stimmt mit dem Manifest überein. Die LTX-Adresse antwortet mit 401.
 
 ## Ablauf für den Nutzer ab 1.6.0
 
