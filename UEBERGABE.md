@@ -117,6 +117,16 @@ Der Code kann diese Punkte nicht allein lösen. Jeder nennt, was fehlt und welch
 
 Ohne diese Punkte gilt: Auf Rechnern ohne passende Grafikkarte ist der Ablauf vollständig (nur CPU-Szenen, kein Download). Ab 8 GiB ist der Textpfad programmiert, aber nicht an echter Hardware geprüft. Bild und Video werden unter Windows nicht eingerichtet.
 
+## Ports und Sicherheit
+
+Stand aus dem Code gelesen. Ein Portscan von einem zweiten Rechner und eine vollständige Sicherheitsprüfung fanden nicht statt.
+
+- **Keine von außen erreichbaren Ports.** Die App holt Aufträge über ausgehende HTTPS-Verbindungen bei der Plattform ab. Das MSI legt keine Firewall-Regel an.
+- **Gerätefenster (`browser_desktop.py`).** Zufälliger Port an `127.0.0.1`, solange die App läuft. `/control` verlangt den passenden `Host`- und `Origin`-Kopf und einen Schlüssel, der bei jedem Start neu erzeugt wird.
+- **Kopplung (`device_link.py`).** Zufälliger Port an `127.0.0.1` nur während der Anmeldung. Angenommen wird ein Aufruf mit passendem `state`; der Code wird einmal eingelöst.
+- **Ollama.** Lauscht in der Standardeinstellung auf `127.0.0.1:11434` ohne Anmeldung. Jedes lokale Programm kann es benutzen. Die App ändert diese Einstellung nicht.
+- **Aufträge von der Plattform.** Die App prüft Profile und Größen (`compute_profiles.py`) und startet CPU-Szenen in einem Job-Objekt mit Zeit-, Speicher- und Prozessgrenzen (`windows_cpu.py`). Dieser Teil ist nicht eigens auf Sicherheit geprüft.
+
 ## MSI lokal nachbauen (WSL)
 
 ```sh
