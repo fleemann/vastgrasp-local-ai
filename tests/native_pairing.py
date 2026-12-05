@@ -1,6 +1,8 @@
 """Exercise pairing, persistent storage, single-instance protection and revocation on a disposable test user."""
 from pathlib import Path
 import secrets
+import json
+import time
 import socket
 import sys
 from urllib.parse import parse_qs, urlsplit
@@ -53,7 +55,32 @@ def main():
         if own:
             store.forget()
         store.close()
-    print("Browser callback, PKCE, persistent device credential, restart, worker lock and revocation passed.")
+    # Exercise the process boundary used by the desktop, including a poll that
+    # returns no job. The next poll must still be able to start another worker.
+    sys.path.append(str(Path(__file__).resolve().parent))
+    from test_installed import serve
+    from device_supervisor import Worker
+    offers = []
+    def empty_queue(method, path, headers, body):
+        assert method == "POST" and path == "/v1/device/compute/next"
+        assert headers["Authorization"] == "Bearer " + identity["device_token"]
+        offers.append(json.loads(body))
+        return 200, {"job": None}
+
+    with serve(0, empty_queue) as queue:
+        for _ in range(2):
+            worker = Worker(queue, identity["device_token"], ["cpu_scene_v1"])
+            try:
+                deadline = time.monotonic() + 18
+                while worker.proc.is_alive() and time.monotonic() < deadline:
+                    worker.drain()
+                    time.sleep(.1)
+                assert not worker.proc.is_alive()
+            finally:
+                worker.close()
+            assert worker.result == "finished"
+    assert offers == [{"profiles": ["cpu_scene_v1"], "own_only": False}] * 2
+    print("Browser callback, PKCE, persistent pairing, revocation and two supervised queue polls passed.")
 
 
 if __name__ == "__main__":
