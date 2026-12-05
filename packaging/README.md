@@ -1,6 +1,6 @@
 # Installer bauen und prüfen
 
-Unter Linux öffnet der Menüeintrag das grafische Gerätefenster. Browseranmeldung, lokal gespeicherte Gerätekopplung und Lastschutz gehören zum normalen Start. Die native Windows- und macOS-Bedienung sowie die expliziten CLI-Modi behalten ihre bisherigen Einstiegspunkte.
+Unter Linux öffnet der Menüeintrag das grafische Gerätefenster. Browseranmeldung, lokal gespeicherte Gerätekopplung und Lastschutz gehören zum normalen Start. Die Windows- und macOS-Starter öffnen das Gerätefenster im Standardbrowser. Dort sind Anmeldung, Pause, Fortsetzen und Beenden verfügbar.
 
 ## Linux
 
@@ -34,10 +34,12 @@ Im isolierten Testbetrieb ersetzt `--local-api http://127.0.0.1:PORT` die Plattf
 
 ## Windows x64
 
-Der MSI-Bau verwendet wixl und das [embeddable CPython 3.14.10 für x64](https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip). `python3 packaging/windows/build.py PYTHON_ZIP TESTAUSGABE.msi` prüft den fest hinterlegten SHA-256-Wert vor dem Entpacken und übernimmt auch die Python-Lizenz. Der Installer registriert den Client unter „Installierte Apps“ und legt einen Startmenüeintrag an. Installiert wird in „Programme“. Es gibt keine ausführbaren MSI-Custom-Actions. Ollama läuft als vom Nutzer gestarteter Dienst.
+Das MSI enthält das eingebettete CPython 3.14.10 und den FFmpeg-Encoder mit libx264. Lade das offizielle Windows-x64-Python-ZIP und das Wheel `imageio_ffmpeg-0.6.0-py3-none-win_amd64.whl` in denselben Buildordner. `python packaging/windows/build.py PYTHON_ZIP AUSGABE.msi` prüft die SHA-256-Werte der Archive und des entpackten Encoders. Auf Linux verwendet der Bau wixl, auf Windows unterstützt er WiX 3 mit Candle und Light. Der Startmenüeintrag öffnet den installierten Client. [Python-Laufzeit](https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip) · [Encoder und Quellennachweis](windows/FFmpeg-SOURCES.txt)
 
-Die Testausgabe bleibt beim Release-Verantwortlichen. Auf dem Windows-Signierrechner signiert `packaging/windows/release.ps1 -InputMsi TESTAUSGABE.msi -Thumbprint ZERTIFIKAT -OutputDirectory FREIGABE` mit dem vorgesehenen Herausgeberzertifikat im Zertifikatspeicher. SignTool prüft die Authenticode-Kette und den Zeitstempel. Das Skript vergleicht den Signierer mit dem vorgegebenen Fingerabdruck. Vor dem Upload die freigegebene MSI auf einem frischen Windows-System installieren, starten und deinstallieren.
+Auf einer frischen Windows-x64-Testmaschine führt `tests/windows-installer.ps1` Paketbau, Installation, Renderauftrag, Kopplung und Deinstallation aus. Für die Veröffentlichung signiert `packaging/windows/release.ps1 -InputMsi AUSGABE.msi -Thumbprint ZERTIFIKAT -OutputDirectory FREIGABE` das Paket über das vorgesehene Herausgeberzertifikat. SignTool prüft Authenticode, Fingerabdruck und Zeitstempel.
 
 ## macOS
 
-Auf dem Mac mit Xcode-Werkzeugen führt `packaging/macos/release.sh FREIGABE` den PKG-Bau durch. Der Starter nutzt ein installiertes Python 3 und ein laufendes Ollama. Setze `TEAM_ID`, `INSTALLER_IDENTITY` und `NOTARY_PROFILE` auf die Kennungen des autorisierten Teams, des Developer-ID-Installer-Zertifikats und des Notarisierungsprofils im Schlüsselbund. Das Skript baut ein Paket ohne Installationsskripte, prüft die Herausgeberidentität und verlangt ein akzeptiertes Notarisierungsergebnis, ein gültiges angeheftetes Ticket und die Gatekeeper-Prüfung. Installationsziel ist `/Applications/VastGrasp`. Vor der Freigabe auf einem frischen Mac den Start, die Eingabeaufforderung und das Entfernen des installierten Ordners prüfen.
+Baue das Paket getrennt auf Apple Silicon und Intel. `packaging/macos/build-qa.sh AUSGABE` erstellt das interne Testpaket mit einer passenden Python-Laufzeit und FFmpeg. `sh tests/macos-installer.sh` baut und installiert es auf einem frischen Test-Mac. Der Test prüft den App-Starter, die CPU- und Speichergrenzen, die Kodierung und den Weg eines Abschnitts vom Auftrag bis zur Abgabe.
+
+Für ein Release ruft der Signierrechner `packaging/macos/release.sh AUSGABE` mit `TEAM_ID`, `APPLICATION_IDENTITY`, `INSTALLER_IDENTITY` und einem eingerichteten `NOTARY_PROFILE` auf. Der Bau signiert die eingebetteten Programme, die App und das Paket. Das veröffentlichbare PKG entsteht nach erfolgreicher Apple-Notarisierung und Gatekeeper-Prüfung.

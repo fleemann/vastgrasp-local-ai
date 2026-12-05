@@ -23,7 +23,7 @@ Der Browser verwendet einen kurzlebigen Einmalcode mit PKCE. Die App speichert a
 
 Flatpak prüft Pakete und Updates gegen den Linux-Releaseschlüssel. Den ersten Vertrauensanker erhält die Softwareverwaltung mit der über HTTPS geladenen Installerdatei. Öffentlicher Fingerabdruck: `781E BBEF CE33 5EB9 6508 25E8 3C49 6CCF 853C CB74`. [Öffentlicher Schlüssel](packaging/linux/release-key.asc) · [Videoanleitung](https://vastgrasp.com/#lokale-ki)
 
-Für Windows ist ein MSI für x64 vorbereitet. Für macOS ist der Paketbau vorbereitet. Die Downloadlinks erscheinen nach der jeweiligen nativen Signaturprüfung und Installationsabnahme.
+Die Pakete für Windows x64 und macOS (Apple Silicon und Intel) enthalten eine eigene Python-Laufzeit und einen CPU-Encoder. Beim ersten Start öffnet sich die Gerätekopplung im Standardbrowser. Im Gerätefenster kannst du die Arbeit pausieren oder beenden. Windows speichert die Kopplung in der Windows-Anmeldeinformationsverwaltung, macOS im privaten Benutzerverzeichnis unter `~/Library/Application Support/vastgrasp-device/`. Kurze CPU-Szenen benötigen auf beiden Systemen kein KI-Modell. Die öffentlichen Downloads folgen nach nativer Installationsprüfung und Herausgebersignatur. [Paketbau und Abnahme](packaging/README.md)
 
 ## Gekoppeltes Gerät für Generierungsaufträge
 
@@ -33,7 +33,7 @@ Wenn du deine NVIDIA-GPU für V1-Textaufträge einsetzen möchtest, installiere 
 
 | Profil | Lokaler Dienst | Bereitzustellende Modelle |
 |---|---|---|
-| `cpu_scene_v1` | Linux, FFmpeg mit libx264 | Kein Modell. Eine PNG-Vorlage ergibt bis zu 180 stumme H.264-Frames. |
+| `cpu_scene_v1` | Linux, Windows x64 oder macOS mit Paket-Encoder | Kein Modell. Eine PNG-Vorlage ergibt bis zu 180 stumme H.264-Frames. |
 | `ollama_text_v1` und Kursentwürfe | Ollama auf Port 11434 | `vastgrasp --install-text-model` |
 | `ollama_text_v2` | Ollama ab 0.12.6 auf Port 11434 | Lokal installiertes Modell mit serverseitiger Digest-Freigabe für Flash oder Pro |
 | `flux_image_v1` | ComfyUI auf Port 8188 | `diffusion_models/flux-2-klein-4b-fp8.safetensors`, `text_encoders/qwen_3_4b.safetensors`, `vae/flux2-vae.safetensors` |
