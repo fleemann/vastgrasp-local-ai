@@ -161,10 +161,13 @@ class Worker:
         sender.close()
 
     def drain(self):
-        while self.events.poll():
+        while True:
             try:
+                if not self.events.poll():
+                    break
                 kind, *args = self.events.recv()
-            except EOFError:
+            except (EOFError, BrokenPipeError):
+                # Windows named pipes can signal EOF during poll, after the last message.
                 break
             if kind == "active":
                 self.profile, self.prompt, paid, when = args

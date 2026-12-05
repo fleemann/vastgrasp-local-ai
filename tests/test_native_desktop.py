@@ -5,7 +5,7 @@ import sys
 import threading
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -14,6 +14,16 @@ import device_resources as resources
 
 
 class NativeDesktop(unittest.TestCase):
+    def test_worker_preserves_final_message_when_windows_pipe_closes(self):
+        from device_supervisor import Worker
+        worker = Worker.__new__(Worker)
+        worker.events = Mock()
+        worker.events.poll.side_effect = [True, BrokenPipeError(109, "closed")]
+        worker.events.recv.return_value = ("finished", True)
+        worker.result = "retry"
+        worker.drain()
+        self.assertEqual(worker.result, "finished")
+
     def test_busy_headroom_and_pressure_limits(self):
         for name in ("win32", "darwin"):
             with patch.object(sys, "platform", name):
