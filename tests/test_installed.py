@@ -46,6 +46,9 @@ def serve(port, handler):
 
 @unittest.skipUnless(__name__ == "__main__", "Run through tests/ubuntu.sh in an isolated container")
 class InstalledClient(unittest.TestCase):
+    client = ("vastgrasp",)
+    ffprobe = "ffprobe"
+
     def test_cpu_only_worker_and_model_download_guard(self):
         png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC")
         spec = dict(width=1280, height=720, frames=11, fps=30, offset=109, total_frames=120, motion=2)
@@ -92,16 +95,16 @@ class InstalledClient(unittest.TestCase):
             secret.write_text(token)
             secret.chmod(0o400)
             for flag in ("--check-text-model", "--install-text-model"):
-                blocked = subprocess.run(["vastgrasp", flag], capture_output=True)
+                blocked = subprocess.run([*self.client, flag], capture_output=True)
                 self.assertNotEqual(blocked.returncode, 0)
-                self.assertIn(b"RAM", blocked.stderr)
+                self.assertTrue(any(word in blocked.stderr for word in (b"RAM", b"Speicher")), blocked.stderr)
             self.assertEqual(ollama, [("GET", "/api/tags")]*2)
-            subprocess.run(["vastgrasp", "--own", "--once", "--profile", "cpu_scene_v1", "--local-api", origin,
+            subprocess.run([*self.client, "--own", "--once", "--profile", "cpu_scene_v1", "--local-api", origin,
                             "--secret-file", str(secret)], check=True, timeout=30)
             self.assertEqual(ollama, [("GET", "/api/tags")]*2)
             self.assertEqual([s for s in stages if s != "heartbeat"], ["next", "claim", "upload", "submit"])
             self.assertEqual(len(media), 1)
-            streams = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-count_frames", "-show_streams",
+            streams = json.loads(subprocess.check_output([self.ffprobe, "-v", "error", "-count_frames", "-show_streams",
                                                          "-of", "json", "-i", "pipe:0"], input=media[0]))["streams"]
             self.assertEqual(len(streams), 1)
             self.assertEqual([streams[0][s] for s in ("codec_name", "pix_fmt", "nb_read_frames", "duration_ts")],

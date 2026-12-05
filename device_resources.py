@@ -1,4 +1,4 @@
-"""Read-only Linux/NVIDIA telemetry. Missing mandatory sensors inhibit automatic work."""
+"""Read-only host and GPU telemetry. Missing mandatory sensors inhibit automatic work."""
 import ctypes as C
 from dataclasses import dataclass
 import math
@@ -23,6 +23,12 @@ def pressure(path):
 
 
 def host_memory_cpu(counters=None):
+    if sys.platform == "win32":
+        from windows_cpu import host_snapshot
+        return host_snapshot()
+    if sys.platform == "darwin":
+        from macos_cpu import host_snapshot
+        return host_snapshot()
     mem = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())
     headroom = int(mem["MemAvailable"].split()[0]) * 1024
     cpu = pressure(Path("/proc/pressure/cpu"))
@@ -59,14 +65,17 @@ def host_memory_cpu(counters=None):
 
 def cpu_scene_allowed(host, active=False):
     available, cpu, memory = host
+    # Native counters report processor utilization, Linux reports scheduler pressure.
+    cpu_limit = (90 if active else 65) if sys.platform in ("win32", "darwin") else (25 if active else 10)
     return (all(math.isfinite(x) and x >= 0 for x in host)
             and available >= (1 if active else 2)*GIB
-            and cpu < (25 if active else 10) and memory < (5 if active else 1))
+            and cpu < cpu_limit and memory < (5 if active else 1))
 
 
 def cpu_scene_admitted(active=False, host=None):
     try:
-        return (sys.platform.startswith("linux") and cpu_scene_allowed(host if host is not None else host_memory_cpu(), active)
+        return ((sys.platform.startswith("linux") or sys.platform in ("win32", "darwin"))
+                and cpu_scene_allowed(host if host is not None else host_memory_cpu(), active)
                 and shutil.disk_usage(tempfile.gettempdir()).free >= 64*1024**2)
     except (OSError, ValueError, KeyError, StopIteration):
         return False

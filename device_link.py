@@ -1,6 +1,5 @@
-"""Browser-bound one-time device pairing and per-user Linux credential storage."""
+"""Browser-bound one-time device pairing and private per-user credential storage."""
 import base64
-import fcntl
 import hashlib
 import hmac
 import json
@@ -11,6 +10,7 @@ import secrets
 import socket
 import stat
 import subprocess
+import sys
 import time
 from urllib.parse import urlencode, urlsplit, parse_qs
 
@@ -33,7 +33,11 @@ class Store:
     def __init__(self, environment):
         if environment not in SITES:
             raise ValueError("Unbekannte Umgebung.")
-        base = Path(os.environ.get("XDG_DATA_HOME") or Path.home()/".local/share")
+        import fcntl
+        if sys.platform == "darwin":
+            base = Path.home() / "Library" / "Application Support"
+        else:
+            base = Path(os.environ.get("XDG_DATA_HOME") or Path.home()/".local/share")
         if not base.is_absolute():
             raise ValueError("Ungültiges Datenverzeichnis.")
         path = base/"vastgrasp-device"
@@ -107,13 +111,21 @@ class Store:
         os.close(self.directory)
 
 
+if sys.platform == "win32":
+    from windows_store import WindowsStore as Store
+
+
 def challenge(verifier):
     return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
 
 
 def open_browser(url):
     # In a Flatpak the runtime's xdg-open delegates to the desktop portal.
-    subprocess.Popen(["xdg-open", url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+    if sys.platform == "win32":
+        os.startfile(url)
+        return
+    opener = "/usr/bin/open" if sys.platform == "darwin" else "xdg-open"
+    subprocess.Popen([opener, url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=True)
 
 

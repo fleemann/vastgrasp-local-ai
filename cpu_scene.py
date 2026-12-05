@@ -1,4 +1,4 @@
-"""One Linux CPU encoder. No models, network inputs, user paths or supplied filter graphs."""
+"""Bounded CPU scene encoding. No models, network inputs, user paths or supplied filter graphs."""
 import base64
 import ctypes
 import os
@@ -11,7 +11,11 @@ import time
 
 PROFILE = "cpu_scene_v1"
 LIMIT = 16 * 1024**2
-FFMPEG = "/usr/bin/ffmpeg"
+NATIVE_DESKTOP = sys.platform in ("darwin", "win32")
+if NATIVE_DESKTOP:
+    FFMPEG = str(Path(__file__).resolve().parent / "bin" / ("ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"))
+else:
+    FFMPEG = "/usr/bin/ffmpeg"
 FIELDS = ("width", "height", "fps", "frames", "offset", "total_frames", "motion")
 SIZES = ((1920, 1080), (1280, 720), (640, 360))
 # formats.camera_filter uses a 2x intermediate and indexes the original, uncut shot.
@@ -87,20 +91,25 @@ def exec_encoder(parent, spec):
     env = {"LC_ALL": "C", "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MALLOC_ARENA_MAX": "2"}
     if Path("/.flatpak-info").is_file():
         env["LD_LIBRARY_PATH"] = "/app/lib/vastgrasp-codecs"
-    args = [FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin", "-xerror", "-y",
+    os.execve(FFMPEG, encoder_args(spec, len(cpus), "/proc/self/fd/1"), env)
+
+
+def encoder_args(spec, threads, output):
+    return [FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin", "-xerror", "-y",
             "-max_alloc", str(128*1024**2), "-filter_threads", "1", "-protocol_whitelist", "pipe",
             "-err_detect", "explode", "-f", "image2pipe", "-c:v", "png", "-threads", "1", "-framerate", "30",
             "-i", "pipe:0", "-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
-            "-vf", camera(spec), "-frames:v", str(spec["frames"]), "-c:v", "libx264", "-threads", str(len(cpus)),
+            "-vf", camera(spec), "-frames:v", str(spec["frames"]), "-c:v", "libx264", "-threads", str(threads),
             "-preset", "veryfast", "-crf", "17", "-maxrate", "16M", "-bufsize", "4M", "-pix_fmt", "yuv420p",
             "-video_track_timescale", "15360", "-movie_timescale", "15360",
-            "-protocol_whitelist", "file", "-f", "mp4", "/proc/self/fd/1"]
-    os.execve(FFMPEG, args, env)
+            "-fs", str(LIMIT), "-protocol_whitelist", "file", "-f", "mp4", output]
 
 
 def _encode(png, spec, check):
     validate_spec(spec)
     check()
+    if NATIVE_DESKTOP:
+        return native_encode(png, spec, check)
     with tempfile.TemporaryFile() as src, tempfile.TemporaryFile() as dst:
         src.write(png)
         src.seek(0)
@@ -108,28 +117,55 @@ def _encode(png, spec, check):
                    *(str(spec[key]) for key in FIELDS)]
         proc = subprocess.Popen(command, stdin=src, stdout=dst, stderr=subprocess.DEVNULL,
                                 env={"LC_ALL": "C"}, close_fds=True)
-        try:
-            end = time.monotonic() + 90
-            while proc.poll() is None:
-                check()
-                if time.monotonic() >= end:
-                    raise TimeoutError("Zeitlimit für CPU-Szene erreicht.")
-                try:
-                    proc.wait(timeout=.2)
-                except subprocess.TimeoutExpired:
-                    pass
+        wait_for_encoder(proc, check)
+        dst.seek(0)
+        return read_result(dst)
+
+
+def wait_for_encoder(proc, check):
+    try:
+        deadline = time.monotonic() + 90
+        while proc.poll() is None:
             check()
-            if proc.returncode or not 0 < os.fstat(dst.fileno()).st_size <= LIMIT:
-                raise ValueError("CPU-Szene konnte nicht vollständig kodiert werden.")
-            dst.seek(0)
-            result = dst.read(LIMIT+1)
-            if result[4:8] != b"ftyp":
-                raise ValueError("Ungültige CPU-Szene.")
-            return result
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-            proc.wait()
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Zeitlimit für CPU-Szene erreicht.")
+            try:
+                proc.wait(timeout=0.2)
+            except subprocess.TimeoutExpired:
+                pass
+        check()
+        if proc.returncode:
+            raise ValueError("CPU-Szene konnte nicht vollständig kodiert werden.")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+
+
+def read_result(file):
+    if not 0 < os.fstat(file.fileno()).st_size < LIMIT:
+        raise ValueError("Ungültige Größe der CPU-Szene.")
+    data = file.read(LIMIT)
+    if data[4:8] != b"ftyp":
+        raise ValueError("Ungültige CPU-Szene.")
+    return data
+
+
+def native_encode(png, spec, check):
+    if sys.platform == "win32":
+        from windows_cpu import launch_encoder
+    else:
+        from macos_cpu import launch_encoder
+    with tempfile.TemporaryDirectory(prefix="vastgrasp-scene-") as folder, tempfile.TemporaryFile() as src:
+        dst = Path(folder) / "scene.mp4"
+        src.write(png)
+        src.seek(0)
+        threads = 1 if (os.cpu_count() or 1) < 4 else 2
+        args = encoder_args(spec, threads, str(dst))
+        with launch_encoder(args, src, dst, subprocess.DEVNULL) as proc:
+            wait_for_encoder(proc, check)
+        with dst.open("rb") as file:
+            return read_result(file)
 
 
 def render(png, spec, check):
@@ -157,7 +193,7 @@ _ready = False
 
 def available():
     global _probe_at, _ready
-    if not sys.platform.startswith("linux") or not os.access(FFMPEG, os.X_OK):
+    if not (sys.platform.startswith("linux") or NATIVE_DESKTOP) or not os.access(FFMPEG, os.X_OK):
         return False
     if not _probe_at or time.monotonic()-_probe_at > 60:
         try:

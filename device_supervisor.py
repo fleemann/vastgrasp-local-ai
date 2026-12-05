@@ -4,7 +4,9 @@ from http.client import HTTPException
 import multiprocessing
 import os
 from pathlib import Path
-import resource
+import sys
+if sys.platform.startswith("linux"):
+    import resource
 import re
 import threading
 import time
@@ -22,11 +24,22 @@ from device_resources import Nvidia, allowed, cpu_scene_admitted, host_memory_cp
 def do_work(send, parent, origin, token, profiles, models):
     try:
         # A vanished desktop closes inference sockets even after an unclean desktop exit.
-        if ctypes.CDLL(None).prctl(1, 15, 0, 0, 0) != 0 or os.getppid() != parent:
-            return
-        os.nice(10)
-        resource.setrlimit(resource.RLIMIT_AS, (768*1024**2, 768*1024**2))
-        resource.setrlimit(resource.RLIMIT_CPU, (300, 305))
+        if sys.platform.startswith("linux"):
+            if ctypes.CDLL(None).prctl(1, 15, 0, 0, 0) != 0 or os.getppid() != parent:
+                return
+            os.nice(10)
+            resource.setrlimit(resource.RLIMIT_AS, (768*1024**2, 768*1024**2))
+            resource.setrlimit(resource.RLIMIT_CPU, (300, 305))
+        else:
+            # The sentinel is tied to this specific parent, including on Windows.
+            from multiprocessing.connection import wait
+            owner = multiprocessing.parent_process()
+            if owner is None or owner.pid != parent or not owner.is_alive():
+                return
+            def stop_with_owner():
+                wait([owner.sentinel])
+                os._exit(0)
+            threading.Thread(target=stop_with_owner, daemon=True).start()
         def notify(profile, prompt, paid):
             send.send(("active", profile, prompt, paid, time.monotonic()))
         drafts = TEXT in profiles
@@ -193,6 +206,9 @@ class Worker:
 
 def inventory(selected=None):
     import uuid
+    if sys.platform in ("win32", "darwin"):
+        # This automatic release has native limits for the CPU encoder.
+        return ([cpu_scene.PROFILE] if cpu_scene.available() else []), [], {}, []
     profiles, services = probe_services(selected)
     devices = []
     if any(p not in (TEXT, TEXT2, cpu_scene.PROFILE) for p in profiles):
@@ -313,7 +329,8 @@ def automatic(environment, token, controls, show, *, store=None):
                 if services:
                     reason = "Modelle fehlen oder GPU-Dienst noch nicht bereit"
                 else:
-                    reason = "Lokale Dienste nicht erreichbar"
+                    reason = ("Mitgelieferter Video-Encoder nicht bereit" if sys.platform in ("win32", "darwin")
+                              else "Lokale Dienste nicht erreichbar")
                 if last_services - set(services):
                     reason += " · zuvor erkannt: " + ", ".join(sorted(last_services-set(services)))
             elif not worker and link != "Verbunden":
@@ -362,7 +379,8 @@ def automatic(environment, token, controls, show, *, store=None):
                     if not permits or worker and not snapshot_profile and not worker.offered_profiles.issubset(permits):
                         reason = reasons[0] if reasons else "Ressourcen werden erneut geprüft"
                 except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration, AttributeError):
-                    reason = "Erforderliche GPU- oder Linux-Messwerte fehlen"
+                    reason = ("Erforderliche Gerätemesswerte fehlen" if sys.platform in ("win32", "darwin")
+                              else "Erforderliche GPU- oder Linux-Messwerte fehlen")
             if worker and now-worker.started > 1800:
                 reason = "Zeitlimit erreicht"
             if reason or controls.stop.is_set() or controls.paused.is_set():
