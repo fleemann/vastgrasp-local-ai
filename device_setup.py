@@ -268,8 +268,12 @@ def admitted(profiles, selected=None):
     return keep
 
 
-def approved_models(report, stop, origin, token):
-    """Pull the platform-approved text models this device lacks. True once nothing is left to do."""
+def approved_models(report, stop, origin, token, consent=None, offer=None):
+    """Pull the platform-approved text models this device lacks. True once nothing is left to do.
+
+    offer(name, digest, role) shows each missing model to the owner. With consent(digest) given, only
+    models the owner switched on are pulled; "pending" is returned while one of them waits.
+    """
     from device_models import reserves
     try:
         reply = exchange(origin + "/v1/device/text-models", token=token, timeout=6)
@@ -285,6 +289,7 @@ def approved_models(report, stop, origin, token):
         downloads = {}  # No sources named. Models that are already installed are still discovered.
     installed = installed_digests()
     wanted = []
+    waiting = False
     approved = {}
     for role in ROLES:
         digests = [d for d in models.get(role) or [] if isinstance(d, str) and re.fullmatch(r"[a-f0-9]{64}", d)]
@@ -295,6 +300,11 @@ def approved_models(report, stop, origin, token):
             entry = downloads.get(digest)
             name = entry.get("ollama_name") if isinstance(entry, dict) else None
             if model_name(name) and (name, digest) not in rejected:
+                if offer:
+                    offer(name, digest, role)
+                if consent and not consent(digest):
+                    waiting = True
+                    break
                 if (name, digest) not in wanted:
                     wanted.append((name, digest))
                 break
@@ -326,15 +336,16 @@ def approved_models(report, stop, origin, token):
                 break
     if wanted or bound:
         report("Die freigegebenen Textmodelle sind eingerichtet.")
-    return True
+    return "pending" if waiting else True
 
 
-def run(report, stop, platform=None, allowed=None):
+def run(report, stop, platform=None, allowed=None, consent=None, offer=None):
     """Report one user-visible line at a time. Returns once this computer is fully set up.
 
     platform() yields {"origin", "token"} once the device is paired. Returns "restart" if the
     client has to start again on a new local service address. allowed(profile) is the owner's choice
     in the device window. Nothing is installed or downloaded for a profile that is switched off.
+    consent and offer are passed on to approved_models.
     """
     from device_models import text_model
     vram = gpu_memory()
@@ -344,7 +355,7 @@ def run(report, stop, platform=None, allowed=None):
     legacy = False
     approved = platform is None
     while not stop.is_set():
-        if allowed and not allowed(TEXT):
+        if allowed and not allowed(TEXT2):
             report("Grafikkarte oder Ollama ist abgeschaltet: Es wird nichts installiert oder heruntergeladen.")
             stop.wait(5)
             continue
@@ -358,7 +369,7 @@ def run(report, stop, platform=None, allowed=None):
                     continue
                 if install_ollama(report, stop) and settings:
                     settings.put("OllamaManaged", 1)
-            if not legacy:
+            if not legacy and (not allowed or allowed(TEXT)):
                 report(f"Textmodell {MODEL} wird geprüft und bei Bedarf geladen (rund 5 GB).")
                 message = text_model(install=True)
                 if trials_file() is not None:
@@ -370,12 +381,18 @@ def run(report, stop, platform=None, allowed=None):
                 if not access:
                     stop.wait(10)  # Approved models are known once the device is paired.
                     continue
-                outcome = approved_models(report, stop, access["origin"], access["token"])
+                outcome = approved_models(report, stop, access["origin"], access["token"], consent, offer)
                 if outcome == "restart":
                     return "restart"
+                if outcome == "pending":
+                    stop.wait(60)  # A new model waits for the owner's switch in the device window.
+                    continue
                 approved = outcome is True
-            if approved:
+            if approved and legacy:
                 return None
+            if approved:
+                stop.wait(5)  # The built-in model is switched off in the device window.
+                continue
         except RuntimeError as exc:  # Reserves are busy right now. The same check runs again later.
             report(str(exc) + " Die Einrichtung versucht es automatisch erneut.")
         except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):

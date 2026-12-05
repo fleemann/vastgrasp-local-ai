@@ -119,6 +119,52 @@ Die vollständigen Revisionen und Prüfsummen stehen in `device_media.ARTIFACTS`
 
 **FLUX-Quellen ohne Anmeldung.** Alle drei Adressen aus `device_media.ARTIFACTS` antworten ohne Zugangsdaten mit HTTP 206 auf eine `Range`-Anfrage, die gemeldete Gesamtgröße stimmt mit dem Manifest überein. Die LTX-Adresse antwortet mit 401.
 
+## Rückmeldung von Claude zu 1.8.0
+
+Rückmeldung des Besitzers zu 1.7.0 (05.12.2026): Ein Browser-Tab ist kein GUI, Kästchen statt Schalter, nicht Vorhandenes wird nicht ausgeblendet, keine Auswahl von Workflows und Modellen, kein Hinweis auf Neues. Dazu der Auftrag: Weitere Modelle und Workflows sollen sich nachinstallieren lassen, später auch über vastgrasp.com, und lokal muss das so sicher sein, dass ein Angriff auf die Plattform nicht zu Programmausführung auf allen Rechnern führt.
+
+### Was 1.8.0 ändert
+
+- **Eigenes Fenster (`windows_startup.app_window`, `browser_desktop.open_window`).** Unter Windows öffnet der Client sein Fenster als eigenes App-Fenster ohne Tabs und Adresszeile (Microsoft Edge im App-Modus, eigenes Profil unter `%LOCALAPPDATA%\VastGrasp\window`, Erweiterungen aus). Der Pfad zu Edge kommt aus `HKLM\…\App Paths`. Ohne Edge und unter macOS bleibt es beim Tab im Standardbrowser. Die Anmeldung auf vastgrasp.com läuft weiter im Standardbrowser, weil der Besitzer dort angemeldet ist. Die lokale Steuerroute und ihr Schutz sind unverändert.
+- **Neues Design (`browser_desktop.PAGE`).** Statuspille, Karten, Schalter statt Kästchen, auch für „Aufträge annehmen“ und „Mit Windows starten“.
+- **Nur was der Rechner kann.** Grafikkarte, Textmodelle und Bild/Video erscheinen erst, wenn der Grafikspeicher die Schwelle aus `START_VRAM` erreicht. Auf einem Rechner mit 4 GiB bleibt nur „Prozessor“; die Zeile darunter nennt den Grund.
+- **Katalog (`device_catalog.py`, neu).** Einträge mit Titel, Profil, Downloadgröße und Modelldateien: Kurze Szenen, Qwen 2.5 · 7B, FLUX.2 klein 4B, LTX 2.5. Jeder Eintrag hat einen eigenen Schalter (`Item_<id>` in `HKCU\Software\VastGrasp\LocalAI`). Die beiden Workflows werden mit „Folgt“ und ihren Modelldateien angezeigt, haben aber keinen Schalter, solange `device_media.RELEASED` leer ist.
+- **Neu-Markierung.** `device_catalog.REVISION` steigt mit jedem Release, das einen Eintrag ergänzt. Einträge über `CatalogSeen` und von der Plattform freigegebene Modelle, über die der Besitzer noch nicht entschieden hat, tragen „Neu“ und stehen in der Karte „Neu im Katalog“.
+- **Zustimmung für Plattform-Modelle (`device_setup.approved_models`, Parameter `consent` und `offer`).** Ein von der Plattform freigegebenes Textmodell wird im Fenster angeboten und erst geladen, nachdem der Besitzer es dort eingeschaltet hat. Vorher lud der Client es von selbst. Das mitgelieferte `qwen2.5:7b` bleibt auf passender Hardware ohne Rückfrage, lässt sich aber abschalten.
+
+### Lokale Sicherheitsregeln
+
+Diese Regeln gelten im Client und sollen auch gelten, wenn die Verwaltung über vastgrasp.com dazukommt.
+
+1. **Die Plattform liefert nie Code, Adressen, Dateien oder Workflows.** Workflows (`compute_graphs.py`), Quellen und SHA-256 der Modelldateien (`device_media.py`) und der Katalog stehen im installierten Paket. Neues kommt nur mit einem neuen Installer.
+2. **Die Plattform kann nur benennen.** Sie nennt Profile aus dem Paket oder den Digest eines Ollama-Modells mit seinem Ollama-Namen. Der Client lädt ein solches Modell nur aus der Ollama-Registry, behält es nur bei passendem Digest und führt es nur in Ollama aus.
+3. **Der Besitzer entscheidet lokal.** Ressourcen und Katalogeinträge schaltet nur das lokale Fenster. Die Steuerroute nimmt nur bekannte Einträge an, hört nur auf 127.0.0.1 und verlangt Host, Origin und den Startschlüssel.
+4. **Alles Geladene wird geprüft.** Modelldateien nach Größe und SHA-256, Ollama-Modelle nach Digest, der Ollama-Installer nach Herausgebersignatur.
+
+Was eine übernommene Plattform trotzdem könnte: Aufträge für die freigegebenen Profile schicken (Text, Szenenbeschreibungen, Bilder als Eingabe), ein Ollama-Modell zur Auswahl anbieten und Geräte entkoppeln. Sie kann nichts installieren oder einschalten und kein Programm starten.
+
+### Für die spätere Verwaltung über vastgrasp.com
+
+Damit Einträge ohne neuen Installer dazukommen können, braucht es Folgendes. Nichts davon ist gebaut.
+
+- **Signierter Katalog.** Die Plattform liefert eine Katalogdatei mit Signatur aus. Der Signaturschlüssel liegt offline, nicht auf dem Webserver; der öffentliche Schlüssel steht im Installer. Der Client nimmt nur einen Katalog mit gültiger Signatur und höherer Revision an. Die Python-Standardbibliothek kann keine solche Signatur prüfen; das braucht eine geprüfte Bibliothek im Paket oder die Windows-Kryptofunktionen.
+- **Nur Daten.** Ein Katalogeintrag enthält Titel, Profil, Modelldateien mit Größe, SHA-256 und HTTPS-Quelle und für Workflows einen Graphen, der nur Knoten aus einer Liste im Client verwendet. Eigene Knoten, Python-Code und Skripte sind ausgeschlossen.
+- **Fernbedienung ist ein Wunsch, keine Ausführung.** Ein Klick auf vastgrasp.com kann einen Eintrag vormerken. Der Client zeigt ihn als „Neu“ und lädt erst nach dem Einschalten im lokalen Fenster. Soll das ohne lokalen Klick gehen, muss der Besitzer das vorher lokal erlauben, und es gilt nur für Einträge des signierten Katalogs.
+
+### Nachweis
+
+- **`tests/test_choices.py` (11 von 11, Windows und WSL):** Eintragsschalter steuert sein Profil und wird gespeichert, ungültige Schlüssel werden abgelehnt, das Fenster lässt bei 0, 4, 8, 12 und 24 GiB das jeweils Unpassende weg, Zustände und Neu-Markierung, Plattform-Modell wird erst nach Zustimmung geladen, Befehl für das App-Fenster.
+- **`tests/test_native_desktop.py` (4 von 4):** Aktionen `allow`, `item` und `seen`; unbekannte Einträge, gesperrte Workflows und Pfadzeichen werden mit 400 abgelehnt.
+- **Entpacktes MSI 1.8.0:** `--check`, test_windows_cpu 8/8, native_pairing, test_setup 16/16, test_disconnect 6/6, test_media 5/5, native_acceptance bestanden. Das App-Fenster wurde aus dem Paket gestartet und trug den Titel „VastGrasp · Lokale KI“. Das Design wurde in Edge (headless) für 24 GiB, für diesen Rechner und ungekoppelt gerendert und als Bild geprüft.
+
+### Ohne Nachweis und offen
+
+- Katalogeinträge für Text, Bild und Video wurden nur mit simulierter Hardware gerendert; der Testrechner hat 4 GiB Grafikspeicher.
+- Die Zustimmung für Plattform-Modelle ist nur gegen Testantworten geprüft; `GET /v1/device/text-models` antwortet weiter mit 404.
+- Ist `qwen2.5:7b` abgeschaltet und kein Plattform-Modell eingeschaltet, installiert die Einrichtung Ollama trotzdem.
+- Abschalten entfernt kein geladenes Modell von der Platte.
+- Medienlaufzeit, signierter Katalog und Fernverwaltung fehlen (siehe oben). Das Linux-Gtk-Fenster ist unverändert.
+
 ## Rückmeldung von Claude zu 1.7.0
 
 Wunsch des Besitzers vom 05.12.2026: Das Gerätefenster soll die Verbindung aufbauen und trennen können und steuern, welche Ressourcen der Client benutzen darf (Prozessor, Grafikkarte, Ollama, ComfyUI).

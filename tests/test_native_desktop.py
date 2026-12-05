@@ -144,16 +144,21 @@ class NativeDesktop(unittest.TestCase):
                 self.assertEqual(fake.values["Autostart"], 0)
                 self.assertFalse(submit("pause")["paused"])
                 self.assertEqual(fake.values["Paused"], 0)
-                # Resource switches: all on at first, stored per user, bad input refused.
-                self.assertEqual([(r["id"], r["on"]) for r in status["resources"]],
-                                 [("cpu", True), ("gpu", True), ("ollama", True), ("comfy", True)])
-                switched = {r["id"]: r["on"] for r in submit("allow", name="ollama", on=False)["resources"]}
-                self.assertEqual(switched, {"cpu": True, "gpu": True, "ollama": False, "comfy": True})
-                self.assertEqual(fake.values["AllowOllama"], 0)
-                self.assertTrue(submit("allow", name="ollama", on=True)["resources"][2]["on"])
+                # Switches: on at first, stored per user, bad input refused. The first start knows the whole catalog.
+                self.assertEqual((status["groups"][0]["id"], status["groups"][0]["on"], status["news"]), ("cpu", True, []))
+                self.assertEqual(fake.values["CatalogSeen"], dashboard.REVISION)
+                self.assertFalse(submit("allow", name="cpu", on=False)["groups"][0]["on"])
+                self.assertEqual(fake.values["AllowCpu"], 0)
+                self.assertTrue(submit("allow", name="cpu", on=True)["groups"][0]["on"])
                 self.assertEqual(submit("allow", name="disk", on=False), 400)
                 self.assertEqual(submit("allow", name="cpu", on=0), 400)
                 self.assertEqual(submit("allow"), 400)
+                submit("item", id="qwen2.5-7b", on=False)
+                self.assertEqual(fake.values["Item_qwen2.5-7b"], 0)
+                submit("item", id="qwen2.5-7b", on=True)
+                # Unknown entries, blocked workflows and entries without a switch are refused.
+                for entry in ("x" * 64, "ltx-2.5", "flux2-klein-4b", "cpu-scenes", "../x"):
+                    self.assertEqual(submit("item", id=entry, on=True), 400)
                 submit("forget")
             self.assertTrue(thread.is_alive())
             fake.signals["quit"].set()  # Sent by the installer before it replaces files.

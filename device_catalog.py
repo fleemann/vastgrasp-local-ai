@@ -1,0 +1,58 @@
+"""Models and workflows this client can set up, pinned in the installed package.
+
+Local trust rule: the platform never names an address, a file, a workflow or a program for this
+computer. It can only refer to an entry of this catalog or to the digest of an Ollama model, and
+the owner switches each of them in the device window. New entries arrive with a signed installer.
+"""
+from dataclasses import dataclass
+
+import cpu_scene
+from compute_profiles import FLUX, LTX, MODEL, TEXT
+from device_choices import COMFY, CPU, OLLAMA
+import device_media
+from device_resources import GIB, START_VRAM
+
+REVISION = 1  # Raise with every release that adds an entry. The window marks newer entries as new.
+
+
+@dataclass(frozen=True)
+class Entry:
+    id: str
+    kind: str      # Resource switch the entry belongs to
+    title: str
+    text: str
+    profile: str   # Job profile the platform offers for it
+    size: int      # Download in bytes
+    revision: int  # Catalog revision that introduced the entry
+    parts: tuple = ()  # Model files of a workflow
+
+
+def media(key, title, text, profile):
+    files = device_media.ARTIFACTS[profile]
+    return Entry(key, COMFY, title, text, profile, sum(a.size for a in files), 1, tuple(a.name for a in files))
+
+
+ENTRIES = (
+    Entry("cpu-scenes", CPU, "Kurze Szenen", "Rendert kurze Videoszenen mit dem mitgelieferten Encoder.",
+          cpu_scene.PROFILE, 0, 1),
+    Entry("qwen2.5-7b", OLLAMA, "Qwen 2.5 · 7B", "Textaufträge und Tutor-Antworten. Ollama-Modell " + MODEL + ".",
+          TEXT, 5 * 10**9, 1),
+    media("flux2-klein-4b", "FLUX.2 klein 4B", "Workflow für Bilder aus Text.", FLUX),
+    media("ltx-2.5", "LTX 2.5", "Workflow für Videos aus Text und Bild.", LTX),
+)
+BY_ID = {entry.id: entry for entry in ENTRIES}
+BY_PROFILE = {entry.profile: entry for entry in ENTRIES}
+
+
+def fits(entry, vram):
+    """Whether this computer's graphics memory in bytes admits the entry."""
+    return vram >= START_VRAM.get(entry.profile, 0) * GIB
+
+
+def blocked(entry):
+    """Why an entry that fits the hardware cannot be switched on yet. Empty if it can."""
+    if entry.kind != COMFY or entry.profile in device_media.RELEASED:
+        return ""
+    if entry.profile in device_media.GATED:
+        return "Die Modelldateien sind beim Hersteller noch zugangsbeschränkt."
+    return "Die Laufzeit für dieses System ist noch nicht freigegeben."
