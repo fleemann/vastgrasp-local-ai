@@ -62,6 +62,8 @@ def do_work(send, parent, origin, token, profiles, models):
 
 def listener_pid(pid, port):
     """Only attribute a GPU PID to a backend if it or its ancestor owns the listening socket."""
+    if not sys.platform.startswith("linux"):
+        return False  # Single-GPU hosts fall back to the backend's own resident-model report.
     inodes = set()
     for name in ("tcp", "tcp6"):
         for row in (Path("/proc/net")/name).read_text().splitlines()[1:]:
@@ -209,10 +211,13 @@ class Worker:
 
 def inventory(selected=None):
     import uuid
-    if sys.platform in ("win32", "darwin"):
+    if sys.platform == "darwin":
         # This automatic release has native limits for the CPU encoder.
         return ([cpu_scene.PROFILE] if cpu_scene.available() else []), [], {}, []
     profiles, services = probe_services(selected)
+    if sys.platform == "win32":
+        # NVML guards local text models. Media graphs stay with the Linux supervisor.
+        profiles = [p for p in profiles if p in (TEXT, TEXT2, cpu_scene.PROFILE)]
     devices = []
     if any(p not in (TEXT, TEXT2, cpu_scene.PROFILE) for p in profiles):
         try:

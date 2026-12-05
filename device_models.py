@@ -3,6 +3,8 @@ import hashlib
 import os
 from pathlib import Path
 import secrets
+import shutil
+import sys
 from urllib import error, request
 
 from compute_profiles import MODEL, OLLAMA
@@ -48,6 +50,15 @@ def verified_space(directory):
 
 
 def model_space():
+    if sys.platform == "win32":
+        # The per-user Windows service shares this user's volumes. Before the first pull
+        # the model folder does not exist yet, so measure its nearest existing parent.
+        folder = Path(os.environ.get("OLLAMA_MODELS") or Path.home()/".ollama/models")
+        if not folder.is_absolute() or ".." in folder.parts:
+            return None
+        while not folder.exists() and folder != folder.parent:
+            folder = folder.parent
+        return shutil.disk_usage(folder).free
     import pwd
     paths = [Path.home()/".ollama/models"]
     if os.environ.get("OLLAMA_MODELS"):

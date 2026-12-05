@@ -1,34 +1,54 @@
 # Übergabe: Windows-Installer (Branch `native-desktop-cpu`)
 
-Stand: 05.12.2026. Getestet auf Windows 11 Home, Build 26100, x64, 12 logische CPUs, ohne NVIDIA-Modelle.
+Stand: 05.12.2026, Version 1.4.1.
+
+Testrechner: Windows 11 Home (Build 26100), i7-8750H mit 12 logischen CPUs, 16 GiB RAM, GTX 1050 Ti mit 4 GiB, Ollama 0.5.7 ohne Modelle, kein ComfyUI.
 Das MSI wurde unter WSL (Ubuntu 24.04) mit `wixl` 0.103 gebaut, nicht mit WiX 3.
 
-## Behoben
+## Ablauf für den Nutzer ab 1.4.1
 
-### 1. CPU-Encoder startet unter Windows 11 nicht (`windows_cpu.py`)
+1. MSI doppelklicken und die Windows-Sicherheitsabfrage bestätigen.
+2. Das MSI startet die App selbst. Der Standardbrowser öffnet das Gerätefenster und die Kopplungsseite.
+3. Auf vastgrasp.com anmelden und die Kopplung bestätigen. Der Browser landet danach auf der Webseite.
+4. Alles Weitere läuft ohne Eingriff: Die App prüft die Hardware, richtet ein, was dazu passt, und nimmt Aufträge an.
 
-- **Symptom:** `--check` meldet keine Profile, jeder Encoder-Start endet mit `OSError: [WinError 87] Falscher Parameter`.
-- **Ursache:** Die Job-Limits setzten `flags=0x211C`. Das Bit `0x4` ist `JOB_OBJECT_LIMIT_JOB_TIME`, gefüllt wird aber nur `process_time`. Windows 11 (26100) lehnt ein Job-Zeitlimit von 0 ab.
-- **Korrektur:** `flags=0x211A` (`0x2` = `JOB_OBJECT_LIMIT_PROCESS_TIME`), wie im Kommentar darüber beschrieben.
-- **Test angepasst:** `tests/test_windows_cpu.py` prüft jetzt `flags & 0x211e == 0x211a`, also auch, dass das Job-Zeitlimit nicht gesetzt ist.
+Die Kopplung bleibt in der Windows-Anmeldeinformationsverwaltung gespeichert. Bei späteren Starts entfällt Schritt 3.
 
-### 2. Kopplungsseite endet in einer Sackgasse (`device_link.py`)
+## Was die Einrichtung je nach Hardware tut
 
-- **Symptom:** Nach der Anmeldung zeigt der Browser nur die Textzeile „Zurueck zur VastGrasp-App." auf `127.0.0.1`. Unter Windows und macOS ist die App selbst ein Browser-Tab, die Zeile führt also nirgends hin.
-- **Korrektur:** Der lokale Callback antwortet bei Erfolg mit `303 See Other` und leitet auf die Webseite der jeweiligen Umgebung weiter (`https://vastgrasp.com/` bzw. die Staging-Adresse). `Referrer-Policy: no-referrer` bleibt gesetzt, der Einmalcode wird nicht mitgeschickt.
-- **Gilt für alle Plattformen**, auch für das Linux-Gerätefenster.
-- **Test angepasst:** `tests/test_desktop.py` erwartet 303 und prüft das `Location`-Ziel.
+Die Schwellen kommen aus `device_resources.START_VRAM`, also aus denselben Werten, mit denen der Lastschutz Aufträge zulässt.
 
-### 3. Upgrade über eine ältere Version löscht die Python-Laufzeit (`packaging/windows/build.py`)
+| Hardware | Einrichtung | Profile |
+|---|---|---|
+| keine NVIDIA-Karte oder weniger als 8 GiB Grafikspeicher | kein Download | `cpu_scene_v1` |
+| NVIDIA-Karte ab 8 GiB | Ollama installieren, falls es fehlt, dann `qwen2.5:7b` laden (rund 5 GB) | `cpu_scene_v1`, `ollama_text_v1` |
 
-- **Symptom:** Upgrade von 1.1.0 auf 1.4.0 meldet Erfolg, danach fehlen `python.exe`, `pythonw.exe`, `python314.dll` und die `.pyd`-Dateien. Im MSI-Protokoll steht 62-mal „Disallowing installation of component … since the same component with higher versioned keyfile exists".
-- **Ursache:** `wixl` schreibt keine Dateiversionen in die File-Tabelle. Windows Installer hält die vorhandenen Dateien deshalb für neuer, überspringt sie und entfernt sie anschließend mit der alten Version.
-- **Korrektur:** Das MSI setzt `REINSTALLMODE=amus`, damit bei jedem Upgrade alle Dateien neu geschrieben werden.
-- **Noch nicht auf einem echten Upgrade geprüft**, siehe „Offen".
+- Der Modelldownload läuft über die vorhandene Vorprüfung (`device_models.preflight`): 8 GiB freier RAM, freie GPU-Reserve, 8 GiB freier Platz. Reicht eine Reserve gerade nicht, versucht die Einrichtung es alle fünf Minuten erneut.
+- Ollama kommt als Hersteller-Installer von `https://ollama.com/download/OllamaSetup.exe`. Er läuft nur, wenn die Authenticode-Signatur gültig ist und auf „Ollama Inc." lautet. Die Installation ist pro Benutzer, ohne Administrator-Abfrage.
+- Den Stand zeigt die Zeile unter dem Verbindungsstatus im Gerätefenster.
+- Auf dem Testrechner (4 GiB) lautet sie: „Grafikkarte mit 4 GiB: Dieser Rechner rendert CPU-Szenen. Textmodelle brauchen 8 GiB Grafikspeicher, es wird nichts heruntergeladen."
 
-## Testergebnisse mit den Korrekturen
+## Änderungen
 
-Geprüft wurde der Inhalt des korrigierten MSI, entpackt mit `msiexec /a` (ohne Installation unter „Programme").
+### Commit 1: Korrekturen
+
+- **CPU-Encoder startet nicht (`windows_cpu.py`).** `flags=0x211C` setzte `JOB_OBJECT_LIMIT_JOB_TIME` (0x4), gefüllt wird aber `process_time`. Windows 11 (26100) lehnte das mit `WinError 87` ab. Jetzt `0x211A` (`PROCESS_TIME`).
+- **Kopplungsseite ohne Ausgang (`device_link.py`).** Der lokale Callback antwortet bei Erfolg mit `303` auf die Webseite der Umgebung statt mit der Textzeile „Zurueck zur VastGrasp-App.". Gilt für alle Plattformen.
+- **Upgrade löscht die Python-Laufzeit (`packaging/windows/build.py`).** `wixl` schreibt keine Dateiversionen, Windows Installer übersprang deshalb beim Upgrade 62 Komponenten. Das MSI setzt jetzt `REINSTALLMODE=amus`.
+
+### Commit 2: Automatische Einrichtung
+
+- **`device_setup.py` (neu).** Liest den Grafikspeicher über NVML, leitet daraus die Profile ab, installiert bei Bedarf Ollama und lädt das Textmodell.
+- **`browser_desktop.py`.** Startet die Einrichtung neben der Kopplung und zeigt ihren Stand im Gerätefenster.
+- **`packaging/windows/build.py`.** Version 1.4.1. Das MSI startet den Client nach einer Installation mit Oberfläche (`NOT Installed AND UILevel > 2`). Stille Installationen mit `/qn` starten nichts, damit `tests/windows-installer.ps1` unverändert läuft.
+- **`device_resources.py`.** NVML lädt unter Windows `nvml.dll`. `allowed()` nutzt unter Windows und macOS die CPU-Grenzen für Auslastung statt der Linux-Druckwerte.
+- **`device_supervisor.py`.** Das Windows-Gerätefenster bietet neben CPU-Szenen auch `ollama_text_v1` und `ollama_text_v2` an, wenn Modell und Reserven vorhanden sind. Bild- und Videoprofile bleiben beim Linux-Supervisor. `listener_pid` liefert außerhalb von Linux `False`.
+- **`device_models.py`.** Die Speicherprüfung für den Modellordner funktioniert unter Windows (vorher `pwd`, `dir_fd`, `fstatvfs`).
+- **`packaging/payload.py`.** `device_setup.py` gehört zum Paket.
+
+## Testergebnisse für 1.4.1
+
+Geprüft am Inhalt des MSI, entpackt mit `msiexec /a`. Eine echte Installation von 1.4.1 fand nicht statt, siehe „Offen".
 
 | Test | Ergebnis |
 |---|---|
@@ -37,23 +57,29 @@ Geprüft wurde der Inhalt des korrigierten MSI, entpackt mit `msiexec /a` (ohne 
 | `tests/native_acceptance.py` (echter CPU-Szenenauftrag gegen lokale Test-API) | bestanden |
 | `tests/native_pairing.py` | bestanden |
 | `tests/test_native_desktop.py` | 3 von 3 bestanden |
-| `tests/test_desktop.py` unter Linux (WSL) | 12 bestanden, 1 übersprungen, 2 Fehler wegen fehlendem Gtk in WSL (vorher schon so) |
-| `tests/test_compute.py`, `tests/test_cpu_scene.py` unter Linux (WSL) | bestanden |
+| `tests/test_setup.py` (neu) | 8 von 8 unter Windows; unter Linux 6 bestanden, 2 Windows-Tests übersprungen |
+| NVML unter Windows | GTX 1050 Ti mit 4,00 GiB gelesen, `allowed()` meldet „VRAM-Reserve" |
+| Ollama-Installer laden und Signatur prüfen | 1934 MiB geladen, Signatur „Ollama Inc." als gültig erkannt; `notepad.exe` und eine unsignierte Datei werden abgelehnt. Der Installer wurde nicht ausgeführt |
+| Gerätefenster in Chrome (headless) | Titel, „Verbunden", „Bereit · cpu_scene_v1" und die Hardwarezeile werden angezeigt; ohne Startschlüssel zeigt die Seite „nicht erreichbar"; Pause, Fortsetzen und Beenden wirken |
+| Kopplungs-Callback in Chrome (headless) | falscher `state` ergibt 400; gültiger Aufruf landet auf vastgrasp.com (Seitentitel „Kurschat · Vastgrasp"), der Code wird genau einmal eingelöst |
+| Linux-Tests in WSL | `test_compute`, `test_cpu_scene`, `test_native_desktop` bestanden; `test_desktop` bis auf 2 Gtk-Tests, die in WSL schon vorher nicht liefen |
 
-Vor den Korrekturen: `test_windows_cpu.py` 1 von 8, `native_acceptance.py` scheitert am Encoder-Probe.
+Die Browser-Tests liefen mit Chrome 135 im Headless-Modus und einer simulierten Gerätesitzung, nicht mit dem Browser-Plugin und nicht mit einer echten Anmeldung.
 
 ## Offen
 
-1. **Upgrade-Korrektur prüfen.** 1.1.0 installieren, dann das neue 1.4.0-MSI darüber installieren und kontrollieren, dass `runtime\python.exe` vorhanden ist. Der Testlauf scheiterte an der nicht bestätigten Administrator-Abfrage.
-2. **Mit WiX 3 bauen und prüfen.** Alle Tests liefen mit einem `wixl`-Build. Der Windows-Runner nutzt laut `packaging/windows/README.md` `candle.exe`/`light.exe`. Dort kann `REINSTALLMODE` in der Property-Tabelle eine ICE-Warnung auslösen.
-3. **Weiterleitungsziel festlegen.** Die Kopplungsseite leitet auf die Startseite weiter. Besser wäre die Seite „Meine Geräte"; deren Adresse steht nicht im Repository.
-4. **Echte Kopplung mit dem korrigierten Build wiederholen.** Die Weiterleitung ist nur über die Tests geprüft, nicht mit einer echten Anmeldung auf vastgrasp.com.
-5. **`--check-text-model` und `--install-text-model` unter Windows prüfen.** In 1.4.0 antwortet die Prüfung mit „Der Modelldownload benötigt 8 GiB verfügbaren RAM" (frei waren 7,2 GiB). `device_models.model_space()` importiert weiterhin `pwd` und nutzt `os.O_DIRECTORY`, `dir_fd` und `os.fstatvfs`, die es unter Windows nicht gibt. Mit genug freiem RAM dürfte die Speicherprüfung dort scheitern. Nicht getestet.
-6. **Fehlermeldungen unterscheiden.** Ungültiger Schlüssel, fehlende Schlüsseldatei und fehlendes Profil enden alle in „Auftrag fehlgeschlagen. Prüfe Gerätefreigabe, lokale Dienste und Profilgrenzen."
-7. **Abnahmetest braucht Port 11434.** `tests/native_acceptance.py` startet ein Test-Ollama auf 11434 und scheitert mit `WinError 10013`, wenn ein echtes Ollama läuft. Für den Lauf wurde Ollama kurz beendet.
-8. **Text- und Medienprofile sind ungetestet.** Auf dem Testrechner ist kein Ollama-Modell installiert (Ollama 0.5.7, `ollama_text_v2` verlangt 0.12.6), ComfyUI läuft nicht.
-9. **Signatur und Freigabe.** Das MSI ist unsigniert; `release.ps1` und die Abnahme auf einem frischen Windows stehen aus.
-10. **Deinstallation** wurde nur als Zwischenschritt ausgeführt, nicht auf Rückstände geprüft.
+1. **1.4.1 wirklich installieren.** Die Windows-Sicherheitsabfrage wurde auf dem Testrechner nicht bestätigt (msiexec-Code 1602), installiert ist dort weiter 1.4.0 ohne die Korrekturen. Damit ungeprüft: der automatische Start nach der Installation und das Upgrade 1.4.0 → 1.4.1 mit `REINSTALLMODE=amus`.
+2. **Textpfad auf passender Hardware prüfen.** Kein Testrechner hatte 8 GiB Grafikspeicher. Ungeprüft sind dort: die stille Ollama-Installation, der Modelldownload, die Zulassung durch den Lastschutz unter Windows und die Zuordnung des Ollama-Prozesses zur GPU. Unter Windows greift nur der Ein-Karten-Rückfall in `service_pid`; bei mehreren Karten gelten die Grenzen für alle Karten.
+3. **`ollama_text_v2` wird nicht automatisch eingerichtet.** Die Plattform nennt nur freigegebene Digests, keine Modellnamen. Die App kann daraus nicht ableiten, welches Modell sie laden soll. Dafür müsste `/v1/device/text-models` Namen oder Bezugsquellen liefern.
+4. **Bild- und Videoprofile (ComfyUI) werden nicht automatisch eingerichtet** und im Windows-Gerätefenster nicht angeboten.
+5. **Die App läuft nur, solange das Gerätefenster offen ist.** `browser_desktop.py` beendet sich nach 300 Sekunden ohne Abfrage aus dem Browser-Tab. Es gibt keinen Autostart bei der Windows-Anmeldung.
+6. **Weiterleitungsziel festlegen.** Die Kopplung führt auf die Startseite. Die Adresse von „Meine Geräte" steht nicht im Repository.
+7. **Echte Kopplung mit 1.4.1 durchspielen**, inklusive Auftrag von der Plattform.
+8. **Mit WiX 3 bauen.** `REINSTALLMODE` in der Property-Tabelle und die neue Custom Action können dort ICE-Warnungen auslösen. Die README auf `main` nennt „keine ausführbaren MSI-Custom-Actions" als Eigenschaft des MSI; der automatische Start ist eine.
+9. **macOS und Linux.** `device_setup.py` installiert Ollama nur unter Windows. Unter macOS gibt es keinen NVML-Sensor, dort bleibt es bei CPU-Szenen. Das Linux-Gerätefenster behält den Download mit ausdrücklicher Bestätigung.
+10. **Fehlermeldungen der CLI unterscheiden.** Ungültiger Schlüssel, fehlende Schlüsseldatei und fehlendes Profil enden alle in „Auftrag fehlgeschlagen. Prüfe Gerätefreigabe, lokale Dienste und Profilgrenzen."
+11. **Abnahmetest braucht Port 11434.** `tests/native_acceptance.py` scheitert mit `WinError 10013`, wenn ein echtes Ollama läuft.
+12. **Signatur und Freigabe.** Das MSI ist unsigniert; `release.ps1` und die Abnahme auf einem frischen Windows stehen aus.
 
 ## MSI lokal nachbauen (WSL)
 
@@ -64,4 +90,4 @@ curl -fsSLO https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.
 python3 packaging/windows/build.py python-3.14.10-embed-amd64.zip VastGrasp-x64-test.msi
 ```
 
-Tests gegen eine Installation oder einen mit `msiexec /a` entpackten Ordner stehen in `packaging/windows/README.md`. Sie laufen mit der mitgelieferten `runtime\python.exe`; `ffprobe.exe` stammt aus demselben FFmpeg-Archiv.
+Installation wie beim Nutzer: `msiexec /i VastGrasp-x64-test.msi /qb`. Ohne Installation prüfen: `msiexec /a VastGrasp-x64-test.msi /qn TARGETDIR=C:\Pfad\entpackt`, dann die Tests aus `packaging/windows/README.md` mit `runtime\python.exe -I` aus dem entpackten Ordner starten.

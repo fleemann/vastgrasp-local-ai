@@ -25,6 +25,8 @@ Flatpak prüft Pakete und Updates gegen den Linux-Releaseschlüssel. Den ersten 
 
 Die Pakete für Windows x64 und macOS (Apple Silicon und Intel) enthalten eine eigene Python-Laufzeit und einen CPU-Encoder. Beim ersten Start öffnet sich die Gerätekopplung im Standardbrowser. Im Gerätefenster kannst du die Arbeit pausieren oder beenden. Das Windows-Paket kodiert mit FFmpeg 9.1 und libx264. Windows speichert die Kopplung in der Windows-Anmeldeinformationsverwaltung, macOS im privaten Benutzerverzeichnis unter `~/Library/Application Support/vastgrasp-device/`. Kurze CPU-Szenen benötigen auf beiden Systemen kein KI-Modell. Die öffentlichen Downloads folgen nach nativer Installationsprüfung und Herausgebersignatur. [Paketbau und Abnahme](packaging/README.md)
 
+Unter Windows öffnet sich das Gerätefenster nach der Installation von selbst. Die Einrichtung richtet sich nach der Hardware: CPU-Szenen sind sofort bereit. Hat der Rechner eine NVIDIA-Grafikkarte mit mindestens 8 GiB Speicher, installiert die App bei Bedarf Ollama (signierter Hersteller-Installer, ohne Rückfrage) und lädt das Textmodell `qwen2.5:7b` (rund 5 GB), sobald RAM-, GPU- und Speicherreserven ausreichen. Auf kleineren Rechnern wird nichts heruntergeladen. Den Stand zeigt die Zeile unter dem Verbindungsstatus.
+
 ## Gekoppeltes Gerät für Generierungsaufträge
 
 Der Paketstand aus diesem Checkout enthält die unten aufgeführten Profile. Der Client prüft die lokalen Dienste vor jeder Abfrage. `vastgrasp --check` im Ubuntu-Paket und `python3 setup.py --check` im Quellpaket geben die verfügbaren Compute- und Entwurfsprofile als JSON aus. Die Prüfung braucht keinen Geräteschlüssel.

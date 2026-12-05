@@ -8,6 +8,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+import device_setup
 from device_desktop import Controls, session
 from device_link import open_browser
 
@@ -21,7 +22,8 @@ button:first-of-type{background:#184d40;color:white}small{display:block;margin-t
 <main><h1>VastGrasp · Mein Gerät</h1><strong id="link">Verbindung wird geprüft</strong>
 <p role="status" id="status">Geräteclient startet.</p>
 <button id="retry" hidden>Erneut anmelden</button> <button id="pause" disabled>Pause</button> <button id="stop">Beenden</button>
-<small>Dieser Rechner kann kurze Videoszenen rendern. „Beenden“ stoppt die Aufträge auf diesem Gerät.</small></main>
+<p id="setup">Hardware wird geprüft.</p>
+<small>Die Einrichtung läuft automatisch und richtet sich nach der Hardware dieses Rechners. „Beenden“ stoppt die Aufträge auf diesem Gerät.</small></main>
 <script nonce="NONCE">
 const key=location.hash.slice(1)||sessionStorage.getItem("device-control");
 history.replaceState(null,"",location.pathname);
@@ -33,6 +35,7 @@ async function request(action){
  const data=await r.json();
  find("link").textContent=data.link;
  find("status").textContent=data.status;
+ find("setup").textContent=data.setup;
  find("retry").hidden=!data.retry;
  find("pause").textContent=data.paused?"Fortsetzen":"Pause";
  find("pause").disabled=!data.running;
@@ -66,7 +69,8 @@ class Loopback(HTTPServer):
 def desktop(environment):
     controls = Controls()
     lock = threading.Lock()
-    state = {"link": "Geräteclient", "status": "Starte Geräteverbindung.", "retry": False}
+    state = {"link": "Geräteclient", "status": "Starte Geräteverbindung.", "retry": False,
+             "setup": "Hardware wird geprüft."}
     key = secrets.token_urlsafe(32)
     nonce = secrets.token_urlsafe(24)
     activity = time.monotonic()
@@ -135,6 +139,11 @@ def desktop(environment):
         while not first_contact.wait(.25):
             if controls.stop.is_set():
                 return
+        def note(text):
+            with lock:
+                state["setup"] = text
+        # Downloads continue beside pairing. A daemon thread never delays closing the app.
+        threading.Thread(target=device_setup.run, args=(note, controls.stop), daemon=True).start()
         try:
             session(environment, controls, show)
         except Exception:

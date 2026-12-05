@@ -63,13 +63,16 @@ def host_memory_cpu(counters=None):
     return headroom, cpu, ram
 
 
+def cpu_limit(active):
+    # Native counters report processor utilization, Linux reports scheduler pressure.
+    return (90 if active else 65) if sys.platform in ("win32", "darwin") else (25 if active else 10)
+
+
 def cpu_scene_allowed(host, active=False):
     available, cpu, memory = host
-    # Native counters report processor utilization, Linux reports scheduler pressure.
-    cpu_limit = (90 if active else 65) if sys.platform in ("win32", "darwin") else (25 if active else 10)
     return (all(math.isfinite(x) and x >= 0 for x in host)
             and available >= (1 if active else 2)*GIB
-            and cpu < cpu_limit and memory < (5 if active else 1))
+            and cpu < cpu_limit(active) and memory < (5 if active else 1))
 
 
 def cpu_scene_admitted(active=False, host=None):
@@ -114,7 +117,7 @@ class GPU:
 
 class Nvidia:
     def __init__(self):
-        self.lib = C.CDLL("libnvidia-ml.so.1")
+        self.lib = C.CDLL("nvml.dll" if sys.platform == "win32" else "libnvidia-ml.so.1")
         self.call("nvmlInit_v2")
 
     def call(self, name, *args):
@@ -183,7 +186,7 @@ def allowed(host, gpus, active=False, service_pid=None, cached_text=0):
         return [], "Messwerte fehlen"
     if available < (2 if active else 4)*GIB or memory >= (5 if active else 1):
         return [], "RAM-Reserve oder Speicherdruck"
-    if cpu >= (25 if active else 10):
+    if cpu >= cpu_limit(active):
         return [], "CPU-Druck"
     if max(g.temp for g in gpus) >= (82 if active else 74):
         return [], "GPU-Temperatur"
