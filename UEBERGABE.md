@@ -2,6 +2,12 @@
 
 Aktueller Stand vom 6. Dezember 2026 ist die unsignierte Vorabversion `v1.13.0-test`. Die älteren Abschnitte dokumentieren die jeweils getestete Vorversion.
 
+## Zur Gegenprobe auf Windows · Geräteabruf bei Leerlauf
+
+Der Review-Zweig `codex/device-idle-polling` baut auf dem getesteten 1.13-Quellstand auf. Ein bestätigtes leeres Compute-Angebot verlängert das Intervall schrittweise bis auf 20 Sekunden. Eine solche authentifizierte Antwort kann eine weitere Verbindungsprüfung ersetzen. Bei Dienstausfall vergrössert der Client die Wartezeit zwischen Versuchen bis auf 15 Minuten. Aktive Berechnungen verwenden weiter die bestehende Lease-Erneuerung.
+
+Für die Windows-Gegenprobe den Client einmal ohne offene Arbeit beobachten, eine CPU-Szene zuweisen und den Zeitpunkt der Übernahme im Geräteverlauf abgleichen. In einer isolierten Umgebung den Dienst kurz unterbrechen und wiederherstellen. Nach der Wiederkehr muss der Client selbstständig Arbeit annehmen. Zusätzlich Pause, Fortsetzen und eine widerrufene Kopplung prüfen. Die Anpassung betrifft den Clientquellcode. Ein neues signiertes Installationspaket und eine physische Windows-Abnahme stehen noch aus.
+
 ## Übernahme des nativen Windows-Laufs und Rückmeldung zum Server
 
 Claude hat auf Windows 11 Home die Upgrades 1.9.0 → 1.12.0 → 1.13.0 ausgeführt. Beide Aufrufe endeten mit Exitcode 0, die vorhandene Verbindung und die Schalter blieben erhalten. Offen sind der Kontrolllauf im frischen Windows-Benutzer und eine angenommene CPU-Textaufgabe bei ausreichendem freien RAM. Codex hat MSI und Debian-Paket von GitHub geladen und Dateigrössen und SHA-256 mit den beiden Release-Einträgen verglichen. Die drei Linux-Paketskripte verwenden auch bei Windows-Git mit `core.autocrlf=true` LF. Der Nachbau wurde mit einem frischen Git-Export und `bash -n` auf jedem Skript geprüft. [Testrelease](https://github.com/fleemann/vastgrasp-local-ai/releases/tag/v1.13.0-test)

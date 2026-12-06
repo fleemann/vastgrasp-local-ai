@@ -85,7 +85,7 @@ class Lease:
         self.thread.join()
 
 
-def one(origin, token, profiles, own_only, *, allow_missing=False, notify=None, selected=None):
+def one(origin, token, profiles, own_only, *, allow_missing=False, notify=None, selected=None, on_empty=None):
     check_origin(origin)
     if not profiles or any(p not in OUTPUTS for p in profiles):
         return False
@@ -112,15 +112,19 @@ def one(origin, token, profiles, own_only, *, allow_missing=False, notify=None, 
         if exc.code == 422 and cpu_scene.PROFILE in offer["profiles"]:
             exc.close()
             legacy = [p for p in profiles if p != cpu_scene.PROFILE]
-            return one(origin, token, legacy, own_only, allow_missing=allow_missing, notify=notify, selected=selected)
+            return one(origin, token, legacy, own_only, allow_missing=allow_missing,
+                       notify=notify, selected=selected, on_empty=on_empty)
         if exc.code == 422 and "text_caps" in offer:
             exc.close()
             legacy = [p for p in profiles if p != TEXT2]
-            return one(origin, token, legacy, own_only, allow_missing=allow_missing, notify=notify) if legacy else False
+            return one(origin, token, legacy, own_only, allow_missing=allow_missing,
+                       notify=notify, on_empty=on_empty) if legacy else False
         if exc.code == 404 and allow_missing:
             return False
         raise
     if job is None:
+        if on_empty is not None:
+            on_empty()
         return False
     task = identifier(job, "task_id", "ct")
     profile = job.get("profile")

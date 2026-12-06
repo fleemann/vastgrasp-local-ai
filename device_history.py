@@ -80,17 +80,22 @@ def reporting(origin, token, enabled=lambda: True):
     stop = threading.Event()
 
     def loop():
+        delay = 60
         while not stop.is_set():
             if enabled():
                 try:
                     report_once(origin, token, enabled)
+                    delay = 60
                 except HTTPError as exc:
                     exc.close()
                     if exc.code in (401, 403, 404):
                         return
+                    delay = min(900, 2 * delay)
                 except (OSError, ValueError, HTTPException):
-                    pass
-            if stop.wait(60):
+                    delay = min(900, 2 * delay)
+            else:
+                delay = 60
+            if stop.wait(delay):
                 return
 
     thread = threading.Thread(target=loop, name="device-history", daemon=True)

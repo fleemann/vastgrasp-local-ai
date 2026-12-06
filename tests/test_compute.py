@@ -33,6 +33,24 @@ def digest(payload):
 
 
 class Profiles(unittest.TestCase):
+    def test_idle_offer_requires_an_authenticated_empty_reply(self):
+        on_empty = Mock()
+        with patch("device_resources.cpu_scene_admitted", return_value=False), patch.object(device, "exchange") as send:
+            self.assertFalse(device.one(PILOT, "local-qa", [device.cpu_scene.PROFILE], False, on_empty=on_empty))
+            send.assert_not_called()
+        on_empty.assert_not_called()
+        with patch("device_resources.cpu_scene_admitted", return_value=True), patch.object(device, "exchange", return_value={"job": None}):
+            self.assertFalse(device.one(PILOT, "local-qa", [device.cpu_scene.PROFILE], False, on_empty=on_empty))
+        on_empty.assert_called_once_with()
+
+    def test_unavailable_queue_does_not_report_an_idle_device(self):
+        on_empty = Mock()
+        failure = error.HTTPError(PILOT + "/v1/device/compute/next", 500, "Server error", {}, None)
+        with patch("device_resources.cpu_scene_admitted", return_value=True), patch.object(device, "exchange", side_effect=failure):
+            with self.assertRaises(error.HTTPError):
+                device.one(PILOT, "local-qa", [device.cpu_scene.PROFILE], False, on_empty=on_empty)
+        on_empty.assert_not_called()
+
     def test_device_discovery_cannot_grant_a_tier_or_download_a_model(self):
         import draft_device
         flash, private, other = "a"*64, "b"*64, "c"*64

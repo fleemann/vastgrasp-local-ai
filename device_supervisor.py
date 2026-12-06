@@ -42,15 +42,27 @@ def do_work(send, parent, origin, token, profiles, models):
             threading.Thread(target=stop_with_owner, daemon=True).start()
         def notify(profile, prompt, paid):
             send.send(("active", profile, prompt, paid, time.monotonic()))
+
+        compute_empty = False
+
+        def empty_offer():
+            nonlocal compute_empty
+            compute_empty = True
+
         drafts = TEXT in profiles
         done = TEXT2 in profiles and draft_device.owner_tutor(origin, token, notify=notify, selected=models)
         if drafts and not done:
             done = draft_device.one(origin, token, draft_device.OWN_PROFILE, notify=notify)
         if not done:
-            done = compute_device.one(origin, token, profiles, False, allow_missing=drafts, notify=notify, selected=models)
+            done = compute_device.one(origin, token, profiles, False, allow_missing=drafts,
+                                      notify=notify, selected=models, on_empty=empty_offer)
         if drafts and not done:
             done = draft_device.one(origin, token, notify=notify)
-        send.send(("finished", bool(done)))
+        if not done and (drafts or compute_empty):
+            # Either the final draft GET or the compute POST returned an authenticated empty offer.
+            send.send(("idle",))
+        else:
+            send.send(("finished", bool(done)))
     except HTTPError as exc:
         abort = exc.code == 401 and exc.geturl().startswith(origin+"/v1/device/")
         send.send(("revoked" if abort else "retry",))
@@ -302,6 +314,10 @@ def _automatic(origin, token, controls, show, *, store):
     counters = {}
     last_services = set()
     next_probe = next_poll = health_at = 0
+    health_delay = poll_delay = 60
+    idle_interval = 10
+    last_empty_start = float("-inf")
+    discover_at = 0
     link = "Verbindung wird geprüft"
     rest_until = time.monotonic() + (store.rest_left() if store else 0)
     probe = TimedProbe()
@@ -325,16 +341,40 @@ def _automatic(origin, token, controls, show, *, store):
             if worker:
                 worker.drain()
                 if not worker.proc.is_alive():
+                    poll_started = worker.started
                     result = finish()
                     if result == "revoked":
                         return result
-                    next_poll = now + (10 if result == "finished" else 20)
-                    if result == "retry":
-                        link = "Gekoppelt · Auftrag unterbrochen, erneute Prüfung"
+                    if result == "idle":
+                        poll_delay = 60
+                        last_empty_start = poll_started
+                        # The presence lifetime is 25 s. Include child/transport time in the interval.
+                        idle_interval = min(20, idle_interval + 5)
+                        next_poll = poll_started + idle_interval
+                    else:
+                        last_empty_start = float("-inf")
+                        idle_interval = 10
+                        if result == "retry":
+                            next_poll = now + poll_delay
+                            poll_delay = min(900, 2 * poll_delay)
+                            link = "Gekoppelt · Auftrag unterbrochen, erneute Prüfung"
+                        else:
+                            poll_delay = 60
+                            next_poll = now + (10 if result == "finished" else 20)
             if not worker and now >= health_at:
                 try:
-                    models = discover_models(origin, token)
-                    if models is None:  # Pre-discovery servers expose the existing empty health probe.
+                    recent_empty = (link == "Verbunden" and not controls.paused.is_set()
+                                    and now - last_empty_start <= 20)
+                    if now >= discover_at:
+                        models = discover_models(origin, token)
+                        interval = 12
+                        if models is None:
+                            interval = 60
+                        elif not models and recent_empty:
+                            interval = 24
+                        discover_at = now + interval
+                    skip_health = models is None and recent_empty
+                    if models is None and not skip_health:
                         exchange(origin+"/v1/device/jobs/next?profiles=none", token=token, timeout=4)
                     link = "Verbunden"
                 except HTTPError as exc:
@@ -343,7 +383,15 @@ def _automatic(origin, token, controls, show, *, store):
                     link = "Gekoppelt · Plattformzugriff vorübergehend gesperrt"
                 except (OSError, HTTPException, ValueError):
                     link = "Gekoppelt · Plattform nicht erreichbar"
-                health_at = now + (60 if models is None and link == "Verbunden" else 12)
+                if link == "Verbunden":
+                    health_delay = 60
+                    health_at = discover_at
+                    if skip_health:
+                        health_at = min(health_at, last_empty_start + 60)
+                else:
+                    discover_at = 0
+                    health_at = time.monotonic() + health_delay
+                    health_delay = min(900, 2 * health_delay)
             if not worker and now >= next_probe:
                 found, services, cached_text, devices = inventory(models)
                 last_services.update(services)
