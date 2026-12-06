@@ -279,6 +279,17 @@ def recovery_seconds(work_seconds):
 
 def automatic(environment, token, controls, show, *, store=None):
     origin = SITES[environment][1]
+    from device_history import reporting
+
+    def participating():
+        forget = getattr(controls, "forget", None)
+        return not (controls.stop.is_set() or controls.paused.is_set() or (forget and forget.is_set()))
+
+    with reporting(origin, token, participating):
+        return _automatic(origin, token, controls, show, store=store)
+
+
+def _automatic(origin, token, controls, show, *, store):
     sensor = worker = None
     recovery = Recovery()
     profiles, services = [], []

@@ -182,6 +182,12 @@ def earn(environment, once=False, own=False, *, token_file=None, local_api=None,
     token = device_token(environment, token_file)
     origin = local_api or ORIGINS[environment]
     check_origin(origin)
+    from device_history import reporting
+    with reporting(origin, token):
+        return _earn(origin, token, once, own, profiles)
+
+
+def _earn(origin, token, once, own, profiles):
     selected = set(profiles or (*OUTPUTS, PROFILE))
     scope = "nur eigene" if own else "eigene und freigegebene"
     print(f"Der Rechner übernimmt {scope} Aufträge. Beenden mit Strg+C.", flush=True)

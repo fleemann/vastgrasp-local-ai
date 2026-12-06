@@ -37,7 +37,7 @@ def main():
         return
     if args.check:
         return report_profiles()
-    if args.own or args.earn:
+    if args.own or args.earn or args.measure_once:
         return run_worker(args)
     # Every system shows the same device window. On Linux it is a GTK window of its own.
     from browser_desktop import desktop

@@ -25,6 +25,8 @@ try {
   if ($LASTEXITCODE) { exit $LASTEXITCODE }
   & $python -I tests/native_pairing.py $client
   if ($LASTEXITCODE) { exit $LASTEXITCODE }
+  & $python -I tests/native_history.py (Join-Path $client device.py)
+  if ($LASTEXITCODE) { exit $LASTEXITCODE }
   & $python -I tests/test_windows_cpu.py -v
   if ($LASTEXITCODE) { exit $LASTEXITCODE }
 } finally {

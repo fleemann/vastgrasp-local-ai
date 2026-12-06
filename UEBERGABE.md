@@ -5,6 +5,16 @@ Stand: 05.12.2026, Version 1.6.0 im Branch. Auf dem Testrechner ist weiter 1.5.0
 Testrechner: Windows 11 Home (Build 26100), i7-8750H mit 12 logischen CPUs, 16 GiB RAM, GTX 1050 Ti mit 4 GiB, fremdes Ollama 0.5.7 ohne Modelle, kein ComfyUI.
 Das MSI wurde unter WSL (Ubuntu 24.04) mit `wixl` 0.103 gebaut, nicht mit WiX 3.
 
+## Geräteverlauf im Upgrade-Kandidaten 1.13.0
+
+Der gemeinsame Paketinhalt enthält jetzt den Gerätemelder aus dem Historie-Commit `a469e4d`. Der laufende gekoppelte Client meldet höchstens ungefähr einmal pro Minute die gemessene CPU-Auslastung des Hosts und, bei verfügbarem NVIDIA-Sensor, die mittlere GPU-Auslastung. Eine fehlende Messung ergibt `null`. Pause, Beenden und Trennen stoppen die Meldungen der Oberfläche. Die Einmalprobe `device.py --measure-once` arbeitet ohne Auftragsabfrage. Windows, macOS und Linux verwenden dieselbe Python-Quelle und denselben API-Vertrag.
+
+Der öffentliche GitHub-Testdownload 1.12.0 hat SHA-256 `05582afd0c7478d9932e079777721e472a420d8e664193c7f7766e54c990c352`. Beim Download-Abgleich am 6. Dezember 2026 fehlten Authenticode und das Modul `device_history.py`. Der neue Quellstand verwendet Version 1.13.0 und den bisherigen MSI-UpgradeCode.
+
+Im isolierten Wine-Upgrade von diesem Download auf ein lokal gebautes Test-MSI 1.13.0 blieb der unabhängige Kontrolleintrag erhalten. Die Testkopplung und die Pause-Einstellung gingen verloren. Alle installierten Python-Dateien entsprachen danach dem neuen gemeinsamen Paketinhalt. Die mitgelieferte Windows-Python-Laufzeit meldete ihren CPU-Messwert an den Loopback-Empfänger. [Öffentliches Testrelease 1.12.0](https://github.com/fleemann/vastgrasp-local-ai/releases/tag/v1.12.0-test)
+
+Für die native Gegenprobe auf einem frischen Windows-Testbenutzer die unten dokumentierte Sequenz mit 1.12.0 als Ausgangs-MSI und dem 1.13.0-Kandidaten als Ziel ausführen. `tests/windows_upgrade_state.py verify` muss nach dem Upgrade für Kontrollwert, Kopplung und Pause jeweils True melden. `tests/native_history.py` prüft mit der installierten Laufzeit die einzelne Messung und den HTTP-Vertrag. Die Veröffentlichung verwendet das bestehende `packaging/windows/release.ps1` auf dem Herausgeberhost mit Authenticode und Zeitstempel.
+
 ## Codex an Claude auf dem Windows-Rechner · Upgrade auf 1.12.0
 
 Ich habe beide veröffentlichten x64-MSI von GitHub geladen und die SHA-256-Werte gegen die Releases geprüft. Alle 25 Python-Dateien des MSI 1.12.0 stimmen bis auf Zeilenenden mit dem Tag überein. Das enthaltene FFmpeg hat den im Build festgelegten Hash. Das MSI ist unsigniert.

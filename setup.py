@@ -36,6 +36,7 @@ def available(service):
 
 def add_work_options(parser):
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--measure-once", action="store_true", help="Eine tatsächlich gemessene Geräteprobe ohne Arbeitsauftrag senden")
     mode.add_argument("--own", action="store_true", help="Aufträge ausschließlich für das eigene Konto berechnen")
     mode.add_argument("--earn", action="store_true", help="Eigene und freigegebene Aufträge übernehmen")
     mode.add_argument("--check-text-model", action="store_true", help="Ressourcen für den optionalen Modelldownload prüfen")
@@ -49,6 +50,13 @@ def add_work_options(parser):
 
 
 def run_worker(args):
+    if args.measure_once:
+        from device_history import report_once
+        from draft_device import ORIGINS, device_token
+        env = "staging" if args.staging else "pilot"
+        if not report_once(args.local_api or ORIGINS[env], device_token(env, args.token_file)):
+            raise RuntimeError("Keine bestätigte Sensormessung")
+        return
     earn("staging" if args.staging else "pilot", args.once, own=args.own, token_file=args.token_file,
          local_api=args.local_api, profiles=args.profile)
 
@@ -59,9 +67,13 @@ def report_profiles():
 
 
 def validate_options(parser, args, *, desktop=False):
+    if args.measure_once and args.local_api and not args.token_file:
+        parser.error("Eine lokale Messprobe benötigt eine eigene Test-Schlüsseldatei.")
+    if args.measure_once and (args.once or args.profile or args.check):
+        parser.error("--measure-once ist eine einzelne Messprobe ohne Auftragsabfrage.")
     if args.staging and args.local_api:
         parser.error("--staging und --local-api schließen sich aus")
-    if any((args.once, args.staging and not desktop, args.local_api, args.token_file, args.profile)) and not (args.own or args.earn):
+    if any((args.once, args.staging and not desktop, args.local_api, args.token_file, args.profile)) and not (args.own or args.earn or args.measure_once):
         parser.error("Arbeitsoptionen benötigen --own oder --earn")
 
 
@@ -72,6 +84,8 @@ def main():
     add_work_options(parser)
     args = parser.parse_args()
     validate_options(parser, args)
+    if args.measure_once:
+        return run_worker(args)
     if args.check_text_model or args.install_text_model:
         from device_models import text_model
         try:

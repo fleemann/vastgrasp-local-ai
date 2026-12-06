@@ -68,6 +68,9 @@ class InstalledClient(unittest.TestCase):
             return origin + "/media/" + encoded + "." + "b"*64
 
         def api(method, path, headers, body):
+            if path == "/v1/device/history/sample":
+                self.assertEqual((method, headers["Authorization"]), ("POST", "Bearer " + token))
+                return 200, {"received": True}
             if path.startswith("/media/"):
                 self.assertNotIn("Authorization", headers)
                 if method == "GET":
@@ -147,6 +150,9 @@ class InstalledClient(unittest.TestCase):
             return 200, {"done": True, "message": {"content": content}}
 
         def api(method, path, headers, body):
+            if path == "/v1/device/history/sample":
+                self.assertEqual((method, headers["Authorization"]), ("POST", "Bearer " + token))
+                return 200, {"received": True}
             if path.startswith("/media/"):
                 self.assertNotIn("Authorization", headers)
                 self.assertEqual((method, body, headers["Content-Type"]), ("PUT", submitted, "text/plain"))
