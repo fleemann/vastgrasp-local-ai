@@ -653,6 +653,7 @@ public class DeviceWindow : Window
                 if (state == "loading") tags.Add(new[] { "todo", T("Wird eingerichtet") });
                 if (state == "soon") tags.Add(new[] { "todo", T("Folgt") });
                 if (Flag(item, "slow") && state != "soon") tags.Add(new[] { "todo", T("Wenig Grafikspeicher") });
+                if (Flag(item, "cpu")) tags.Add(new[] { "todo", T("Auf dem Prozessor") });
                 CheckBox one = null;
                 if (state != "soon")
                 {

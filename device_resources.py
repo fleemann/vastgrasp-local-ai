@@ -41,6 +41,54 @@ def text_tier(vram, ram=None):
     return "low" if low_memory(vram) and (ram is None or ram >= LOW_RAM * GIB) else ""
 
 
+# Text on the processor alone.
+#
+# A computer without a card for text models can still answer with its processor: 3.5 to 4.8 tokens per
+# second in the measurement above. That is slow, and a job holds the whole model in memory, so it is off
+# until the owner switches it on in the device window. The context is sized to the job, the model leaves
+# memory right after it, and only a part of the processor's threads computes.
+CPU_SPEED = 2      # Tokens per second a trial run has to reach on the processor.
+CPU_TEXT_RAM = 7   # GiB of available memory before a job is taken and before the model is downloaded.
+CPU_CONTEXTS = {4096: 6.5, 8192: 7, 16384: 8.5, 32768: 11.5}  # Context -> GiB of available memory a job of that size needs.
+
+
+def cpu_text(vram, ram):
+    """Whether this computer runs the text model on its processor. Sizes in bytes."""
+    return bool(MEASURED and ram and ram >= LOW_RAM * GIB and not text_tier(vram, ram))
+
+
+_cpu_text = []
+
+
+def cpu_text_here():
+    """cpu_text for the hardware of this computer, read once."""
+    if not _cpu_text:
+        try:
+            vram = max(card.total for card in Nvidia().sample())
+        except (OSError, ValueError, AttributeError):
+            vram = 0
+        _cpu_text.append(cpu_text(vram, total_memory()))
+    return _cpu_text[0]
+
+
+def cpu_threads():
+    """Threads a text job on the processor may use: a quarter of the logical ones, so the owner keeps the rest."""
+    return max(2, min(8, (os.cpu_count() or 4) // 4))
+
+
+def cpu_context(messages, max_tokens):
+    """Smallest context that holds a job. Two bytes per token is a cautious estimate."""
+    need = sum(len(m["content"].encode()) for m in messages) // 2 + 16 * len(messages) + max_tokens + 256
+    return next((size for size in CPU_CONTEXTS if size >= need), 32768)
+
+
+def cpu_text_allowed(host, active=False):
+    """Whether the processor may take or continue a text job with these host readings."""
+    available, cpu, memory = host
+    return (all(math.isfinite(x) and x >= 0 for x in host) and available >= (1 if active else CPU_TEXT_RAM) * GIB
+            and cpu < cpu_limit(active) and memory < (5 if active else 1))
+
+
 class MemoryTotal(C.Structure):
     _fields_ = [("length", C.c_ulong), ("load", C.c_ulong)] + [(name, C.c_ulonglong) for name in (
         "total", "available", "page_total", "page_available", "virtual_total", "virtual_available", "extended")]

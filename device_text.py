@@ -62,6 +62,7 @@ UI = {
     "Dateien": "Files",
     "Nicht für diesen Rechner": "Not for this computer",
     "Wenig Grafikspeicher": "Low graphics memory",
+    "Auf dem Prozessor": "On the processor",
     "Der Client läuft nicht mehr. Öffne VastGrasp Lokale KI erneut.": "The client is no longer running. Open VastGrasp Lokale KI again.",
     "Dieses Gerät trennen? Der Geräteschlüssel wird auf der Plattform widerrufen und von diesem Rechner gelöscht.":
         "Disconnect this device? Its key is revoked on the platform and deleted from this computer.",
@@ -131,6 +132,14 @@ EN = {
     "Erforderliche Gerätemesswerte fehlen": "Required device readings are missing",
     "Erforderliche GPU- oder Linux-Messwerte fehlen": "Required GPU or Linux readings are missing",
     "CPU-Druck, RAM-Reserve oder freier Speicher": "CPU load, memory reserve or free disk space",
+    "Arbeitsspeicher für das Textmodell oder CPU-Druck": "Memory for the text model or CPU load",
+    "Dieser Rechner rendert CPU-Szenen.": "This computer renders CPU scenes.",
+    "Das Textmodell kann auf dem Prozessor laufen, sobald du es im Gerätefenster einschaltest.":
+        "The text model can run on the processor once you switch it on in the device window.",
+    "Ohne passende Grafikkarte rechnet der Prozessor: langsam, und ein Auftrag belegt mehrere GiB Arbeitsspeicher.":
+        "Without a suitable graphics card the processor computes: slowly, and a job takes several GiB of memory.",
+    "Deshalb ist das Modell aus, bis du es einschaltest.": "So the model is off until you switch it on.",
+    "Für diesen Textauftrag ist nicht genug Arbeitsspeicher frei.": "Not enough free memory for this text job.",
     "VRAM-Reserve für installierte Modelle": "Graphics memory reserve for installed models",
     "Messwerte fehlen": "Readings are missing",
     "RAM-Reserve oder Speicherdruck": "Memory reserve or memory pressure",

@@ -148,6 +148,26 @@ Die vollständigen Revisionen und Prüfsummen stehen in `device_media.ARTIFACTS`
 
 **FLUX-Quellen ohne Anmeldung.** Alle drei Adressen aus `device_media.ARTIFACTS` antworten ohne Zugangsdaten mit HTTP 206 auf eine `Range`-Anfrage, die gemeldete Gesamtgröße stimmt mit dem Manifest überein. Die LTX-Adresse antwortet mit 401.
 
+## Rückmeldung von Claude zu 1.12.0
+
+Vorgabe des Besitzers (06.12.2026): Qwen soll auf Rechnern ohne passende Grafikkarte nicht gesperrt sein, sondern auf dem Prozessor laufen dürfen.
+
+### Regel
+
+- **Wer:** Windows-Rechner mit mindestens 15 GiB Arbeitsspeicher, auf denen keine Kartenstufe greift (keine NVIDIA-Karte oder unter 6 GiB). `device_resources.cpu_text`.
+- **Schalter:** Das Modell steht im Fenster unter Textmodelle mit dem Hinweis „Auf dem Prozessor“ und ist **aus**, bis der Besitzer es einschaltet. Vorher wird weder Ollama installiert noch etwas geladen. Grund: langsam, und ein Auftrag belegt mehrere GiB Arbeitsspeicher. Gebraucht werden die Schalter Prozessor und Textmodelle, nicht Grafikkarte.
+- **Auftrag:** `num_gpu=0` (eine zu kleine Karte bleibt unbenutzt, die Aufteilung war langsamer), ein Viertel der logischen Kerne, Kontext passend zum Auftrag (4096, 8192, 16384 oder 32768 statt fest 32768), `keep_alive=0`: Das Modell verlässt den Arbeitsspeicher direkt nach dem Auftrag.
+- **Annahme:** nur mit 7 GiB verfügbarem Arbeitsspeicher, ohne CPU-Druck, am Netzteil. Ein Auftrag, dessen Kontext mehr Speicher braucht als frei ist (6,5 / 7 / 8,5 / 11,5 GiB), wird abgelehnt.
+- **Probelauf:** Mindesttempo 2 Token pro Sekunde statt 6.
+- **Nur `ollama_text_v1`.** Von der Plattform freigegebene Zusatzmodelle (`ollama_text_v2`) laufen nicht auf dem Prozessor.
+
+### Grenzen
+
+- Bei 3 bis 5 Token pro Sekunde schafft ein Auftrag in 600 Sekunden rund 2000 Token Antwort; lange Prompts brauchen vorher Minuten zum Einlesen. Große Aufträge laufen ins Zeitlimit. Die Plattform weiß nicht, dass dieses Gerät langsam ist.
+- Die Speicherwerte je Kontext sind aus zwei Messpunkten (5,7 GiB bei 4096, 10,9 GiB bei 32768) interpoliert.
+- Die Schätzung „zwei Bytes pro Token“ für den Kontext ist vorsichtig, aber nicht gemessen.
+- Linux und macOS: nicht aktiv (`MEASURED`), dort gibt es auch keine automatische Ollama-Installation.
+
 ## Rückmeldung von Claude zu 1.11.0
 
 Vorgabe des Besitzers (06.12.2026): Das Gerätefenster muss eine eigene Anwendung sein, auf jedem System dieselbe. Ein Edge-Fenster im App-Modus ist keine Anwendung, und unter Linux fehlte das neue Fenster ganz.

@@ -16,6 +16,7 @@ import device_setup as setup
 
 GIB = setup.GIB
 setup.device_resources.MEASURED = True  # The card rule of the systems with a measured trial run.
+setup.device_resources._cpu_text[:] = [False]  # Not this computer's hardware. The tests name theirs.
 
 
 def collect(vram, **patches):
@@ -36,8 +37,12 @@ class Setup(unittest.TestCase):
         self.assertEqual(setup.plan(0), ["cpu_scene_v1"])
         text = ["cpu_scene_v1", "ollama_text_v1", "ollama_text_v2"]
         # Below 6 GiB a card is not worth it: the split with the CPU was measured slower than the CPU alone.
-        self.assertEqual(setup.plan(4 * GIB, 32 * GIB), ["cpu_scene_v1"])
-        self.assertIn("brauchen 6 GiB Grafikspeicher, es wird nichts heruntergeladen", setup.summary(4 * GIB, 32 * GIB))
+        self.assertEqual(setup.plan(4 * GIB, 8 * GIB), ["cpu_scene_v1"])
+        self.assertIn("brauchen 6 GiB Grafikspeicher, es wird nichts heruntergeladen", setup.summary(4 * GIB, 8 * GIB))
+        # With enough memory the processor runs the built-in model alone, after the owner's switch.
+        self.assertEqual(setup.plan(4 * GIB, 32 * GIB), ["cpu_scene_v1", "ollama_text_v1"])
+        self.assertEqual(setup.plan(0, 16 * GIB), ["cpu_scene_v1", "ollama_text_v1"])
+        self.assertIn("sobald du es im Gerätefenster einschaltest", setup.summary(4 * GIB, 32 * GIB))
         # From 6 GiB on it holds most of the model, if the computer has the memory for the rest.
         self.assertEqual(setup.plan(6 * GIB, int(15.7 * GIB)), text)
         self.assertEqual(setup.plan(6 * GIB, 8 * GIB), ["cpu_scene_v1"])
@@ -52,11 +57,59 @@ class Setup(unittest.TestCase):
     def test_small_computer_downloads_nothing(self):
         for vram in (0, 4 * GIB):
             with patch.object(device_models, "text_model") as model, patch.object(setup, "install_ollama") as install:
-                lines = collect(vram)
+                lines = collect(vram, total_memory=lambda: 8 * GIB)
             self.assertEqual(len(lines), 1)
             self.assertIn("nichts heruntergeladen", lines[0])
             model.assert_not_called()
             install.assert_not_called()
+
+    def test_processor_text_waits_for_the_owner(self):
+        calls = []
+
+        def run(allowed):
+            lines, stop = [], threading.Event()
+            waits = iter([False, False, True])
+            with patch.object(setup, "gpu_memory", return_value=4 * GIB), patch.object(setup, "total_memory", return_value=16 * GIB), \
+                 patch.object(setup, "settings", None), patch.object(setup, "ollama_running", return_value=True), \
+                 patch.object(setup, "private_mode", return_value=False), \
+                 patch.object(stop, "wait", side_effect=lambda seconds: next(waits) and stop.set()), \
+                 patch.object(device_models, "text_model", side_effect=lambda install: calls.append(install) or "Das Textmodell ist installiert.") as model, \
+                 patch.object(setup, "install_ollama") as install:
+                setup.run(lines.append, stop, None, allowed)
+            return lines, model, install
+
+        # Without a device window nobody can have switched it on.
+        lines, model, install = run(None)
+        self.assertEqual((len(lines), model.called), (1, False))
+        # Switched off: nothing is installed or downloaded, the line says how to start it.
+        lines, model, install = run(lambda profile: False)
+        self.assertFalse(model.called or install.called)
+        self.assertIn("sobald du es im Gerätefenster einschaltest", lines[-1])
+        # Switched on: the built-in model is loaded. The platform's extra models are not asked for.
+        lines, model, install = run(lambda profile: profile == "ollama_text_v1")
+        self.assertEqual(calls, [True])
+        self.assertEqual(lines[-1], "Das Textmodell ist installiert.")
+
+    def test_trial_on_the_processor_uses_its_own_floor(self):
+        import tempfile
+        digest = "c" * 64
+        sent = []
+
+        def chat(url, body=None, **options):
+            sent.append(body)
+            return {"done": True, "eval_count": 48, "eval_duration": int(48e9 / 3.5)}  # 3.5 tokens per second.
+
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.object(setup, "trials_file", return_value=Path(folder) / "trials.json"), \
+             patch.object(setup, "exchange", side_effect=chat), patch.object(device_models, "reserves", return_value=""), \
+             patch.object(setup, "installed_digests", return_value={"qwen2.5:7b": digest}):
+            with self.assertRaises(setup.TooSlow):  # With a card this speed is not offered.
+                setup.trial("qwen2.5:7b", digest, "ollama_text_v1", lambda line: None)
+            with patch.object(setup.device_resources, "_cpu_text", [True]):
+                setup.trial("qwen2.5:7b", digest, "ollama_text_v1", lambda line: None)
+                self.assertIn(digest, setup.proven())
+        self.assertEqual((sent[-1]["options"]["num_gpu"], sent[-1]["options"]["num_ctx"]), (0, 4096))
+        self.assertNotIn("num_gpu", sent[0]["options"])
 
     def test_capable_computer_pulls_model_through_resource_check(self):
         with patch.object(device_models, "text_model", return_value="Das Textmodell ist installiert.") as model:

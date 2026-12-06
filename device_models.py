@@ -9,7 +9,8 @@ from urllib import error, request
 
 from compute_profiles import MODEL, OLLAMA
 from device_http import direct_open, exchange
-from device_resources import GIB, Nvidia, allowed, host_memory_cpu, low_memory, on_battery
+import device_resources
+from device_resources import CPU_TEXT_RAM, GIB, Nvidia, allowed, host_memory_cpu, low_memory, on_battery
 
 
 def blob_visible(digest):
@@ -95,14 +96,18 @@ def reserves(profile="ollama_text_v1"):
         if on_battery():
             return "Der Modelldownload wartet auf das Netzteil."
         host = host_memory_cpu()
-        cards = Nvidia().sample()
-        # A card that holds most of the model leaves up to 4 GiB of it to the CPU.
-        need = 6 if cards and low_memory(min(card.total for card in cards)) else 8
-        if host[0] < need * GIB:
-            return f"Der Modelldownload benötigt {need} GiB verfügbaren RAM."
-        profiles, why = allowed(host, cards)
-        if profile not in profiles:
-            return "Der Modelldownload wartet auf GPU- und Systemreserven: " + why
+        if device_resources.cpu_text_here():  # The processor runs the model. No card is asked.
+            if host[0] < CPU_TEXT_RAM * GIB:
+                return f"Der Modelldownload benötigt {CPU_TEXT_RAM} GiB verfügbaren RAM."
+        else:
+            cards = Nvidia().sample()
+            # A card that holds most of the model leaves up to 4 GiB of it to the CPU.
+            need = 6 if cards and low_memory(min(card.total for card in cards)) else 8
+            if host[0] < need * GIB:
+                return f"Der Modelldownload benötigt {need} GiB verfügbaren RAM."
+            profiles, why = allowed(host, cards)
+            if profile not in profiles:
+                return "Der Modelldownload wartet auf GPU- und Systemreserven: " + why
         free = model_space()
         if free is None:
             return ("Das lokale Ollama-Volume ist für die Speicherprüfung nicht zugänglich. "

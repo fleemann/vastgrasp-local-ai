@@ -18,7 +18,7 @@ import draft_device
 from compute_profiles import COMFY, MODEL, OLLAMA, OLLAMA_PORT, TEXT, TEXT2, discover_models, tier_models, probe_services
 from device_http import exchange
 from device_link import SITES
-from device_resources import Nvidia, allowed, cpu_scene_admitted, host_memory_cpu, on_battery, Recovery
+from device_resources import Nvidia, allowed, cpu_scene_admitted, cpu_text_allowed, host_memory_cpu, on_battery, Recovery
 
 
 def do_work(send, parent, origin, token, profiles, models):
@@ -284,6 +284,7 @@ def automatic(environment, token, controls, show, *, store=None):
     profiles, services = [], []
     found = []
     choices = getattr(controls, "choices", None)
+    cpu_mode = bool(getattr(choices, "cpu_text", False))  # The processor runs the text model, no card is asked.
     models = {}
     cached_text = {}
     devices = []
@@ -373,7 +374,12 @@ def automatic(environment, token, controls, show, *, store=None):
                                 permits.append(cpu_scene.PROFILE)
                             else:
                                 reasons.append("CPU-Druck, RAM-Reserve oder freier Speicher")
-                        gpu_profiles = [p for p in consider if p != cpu_scene.PROFILE]
+                        if cpu_mode and TEXT in consider:
+                            if cpu_text_allowed(host, active):
+                                permits.append(TEXT)
+                            else:
+                                reasons.append("Arbeitsspeicher für das Textmodell oder CPU-Druck")
+                        gpu_profiles = [p for p in consider if p != cpu_scene.PROFILE and not (cpu_mode and p in (TEXT, TEXT2))]
                         if not gpu_profiles:
                             return permits, reasons
                         try:

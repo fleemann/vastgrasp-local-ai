@@ -16,6 +16,7 @@ from urllib import error, parse, request
 import cpu_scene
 from compute_graphs import flux_graph, video_graph
 from device_http import check_origin, direct_open, exchange, transfer
+import device_resources
 
 FLUX = "flux_image_v1"
 LTX = "ltx_video_v1"
@@ -477,8 +478,18 @@ def generate_text(spec, check, *, guarded=False, selected=None):
         body["options"]["num_ctx"] = spec["num_ctx"]
         if effort:
             body["think"] = effort if "medium" in cap["efforts"] else effort == "high"
+    on_cpu = guarded and device_resources.cpu_text_here()
     if guarded:
         body["options"].update(num_thread=2, num_batch=128, num_gpu=-1)
+    if on_cpu:
+        if strict:
+            raise TextRejected("unavailable")
+        # No card for this model: the processor computes it alone, with a context sized to the job.
+        context = device_resources.cpu_context(spec["messages"], spec["max_tokens"])
+        if device_resources.host_memory_cpu()[0] < device_resources.CPU_CONTEXTS[context] * device_resources.GIB:
+            raise RuntimeError("Für diesen Textauftrag ist nicht genug Arbeitsspeicher frei.")
+        body["options"].update(num_gpu=0, num_ctx=context, num_thread=device_resources.cpu_threads())
+        body["keep_alive"] = 0  # The model leaves the owner's memory right after the job.
     if spec["json_mode"] is not False:
         body["format"] = spec["json_mode"] if isinstance(spec["json_mode"], dict) else "json"
     req = request.Request(OLLAMA + "/chat", data=json.dumps(body, allow_nan=False).encode(),
@@ -489,7 +500,8 @@ def generate_text(spec, check, *, guarded=False, selected=None):
     # Closing the streaming request also disconnects from a cancelled Ollama generation.
     timeout = spec.get("timeout", 600)
     end = time.monotonic() + timeout
-    stream = local_chat(req, check, end) if strict else direct_open(req, timeout=90)
+    # The processor reads a long prompt for minutes before its first token.
+    stream = local_chat(req, check, end) if strict else direct_open(req, timeout=timeout if on_cpu else 90)
     with stream as response:
         for row in chat_events(response, check, end):
             if row.get("error"):

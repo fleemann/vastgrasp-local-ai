@@ -126,6 +126,7 @@ function groups(list){
     if(item.state==="loading")tags.push(["todo",t("Wird eingerichtet")]);
     if(item.state==="soon")tags.push(["todo",t("Folgt")]);
     if(item.slow&&item.state!=="soon")tags.push(["todo",t("Wenig Grafikspeicher")]);
+    if(item.cpu)tags.push(["todo",t("Auf dem Prozessor")]);
     const line=row(item.title,[item.text,item.size].filter(Boolean).join(" · "),
      item.state==="soon"?null:toggle(item.on,!group.on,on=>refresh("item",{id:item.id,on})),tags);
     if(item.parts.length)line.firstChild.append(make("div","parts",t("Dateien")+": "+item.parts.join(", ")));
@@ -226,12 +227,15 @@ def catalog(choices, vram, installed, offers, seen, ram=None):
     Ollama model names to digests, offers maps platform-approved digests to (name, role).
     """
     slow = bool(vram) and low_memory(vram) and fits(BY_PROFILE[TEXT], vram, ram)
+    cpu = choices.cpu_text  # No card for text models: the processor runs the built-in one after the owner's switch.
 
     def item(entry):
         why = blocked(entry)
         ready = entry.kind == OLLAMA and MODEL in installed
+        on_cpu = cpu and entry.profile == TEXT
         return {"id": entry.id, "title": entry.title, "text": why or entry.text, "size": f"rund {entry.size / 10**9:.0f} GB",
-                "parts": list(entry.parts), "on": choices.item(entry.id), "fresh": entry.revision > seen, "slow": slow,
+                "parts": list(entry.parts), "on": choices.item(entry.id, not on_cpu), "fresh": entry.revision > seen,
+                "slow": slow, "cpu": on_cpu,
                 "state": "soon" if why else "ready" if ready else "loading" if choices.allows(entry.profile) else ""}
 
     def beyond(entry):
@@ -250,15 +254,18 @@ def catalog(choices, vram, installed, offers, seen, ram=None):
                "on": choices.on[CPU], "switch": True, "items": [], "more": []}]
     if vram is None:
         return groups, []
-    shown = [entry for entry in ENTRIES if entry.kind != CPU and vram and fits(entry, vram, ram)]
-    if shown:
+    shown = [entry for entry in ENTRIES if entry.kind != CPU and (vram and fits(entry, vram, ram)
+                                                                    or cpu and entry.profile == TEXT)]
+    if any(not (cpu and entry.profile == TEXT) for entry in shown):
         groups.append({"id": GPU, "label": "Grafikkarte", "on": choices.on[GPU], "switch": True, "items": [], "more": [],
                        "note": f"NVIDIA-Karte mit {vram / device_setup.GIB:.0f} GiB. Ohne sie bleiben nur Prozessor-Aufträge."})
     for kind, label, note in ((OLLAMA, "Textmodelle", "Laufen lokal mit Ollama." + (
-                                  " Diese Karte hält nur einen Teil des Modells, den Rest rechnet der Prozessor." if slow else "")),
+                                  " Diese Karte hält nur einen Teil des Modells, den Rest rechnet der Prozessor." if slow else
+                                  " Ohne passende Grafikkarte rechnet der Prozessor: langsam, und ein Auftrag belegt"
+                                  " mehrere GiB Arbeitsspeicher. Deshalb ist das Modell aus, bis du es einschaltest." if cpu else "")),
                               (COMFY, "Bild und Video", "Workflows laufen lokal mit ComfyUI.")):
         items = [item(entry) for entry in shown if entry.kind == kind]
-        if kind == OLLAMA and items:
+        if kind == OLLAMA and items and not cpu:
             items += [offered(digest, *offer) for digest, offer in offers.items()]
         more = [beyond(entry) for entry in ENTRIES if entry.kind == kind and entry not in shown]
         if not items:
@@ -313,7 +320,7 @@ def desktop(environment, background=False):
         return None
     controls = Controls()
     store = startup or FileSettings()  # The owner's choices survive a restart on every system.
-    controls.choices = Choices(store)
+    controls.choices = Choices(store, device_setup.cpu_mode())
     hardware = {"vram": None, "ram": None}
     installed, offers = {}, {}
     seen = store.get("CatalogSeen", -1)

@@ -18,6 +18,7 @@ from device_desktop import Controls
 
 SCENE = supervisor.cpu_scene.PROFILE
 guard.MEASURED = True  # The card rule of the systems with a measured trial run.
+guard._cpu_text[:] = [False]  # Not this computer's hardware. The tests name theirs.
 # The test computer may be a laptop on its battery. Each test states the power source it means.
 supervisor.on_battery = device_models.on_battery = lambda: False
 TOKEN = "dev_" + "a" * 40
@@ -117,6 +118,59 @@ class Switches(unittest.TestCase):
                  patch.object(device_models, "model_space", return_value=50 * G):
                 reason = device_models.reserves()
             self.assertTrue(expected in reason and bool(expected) == bool(reason), reason)
+
+    def test_text_on_the_processor_is_the_owners_switch(self):
+        G = setup.GIB
+        rule = guard.cpu_text
+        self.assertEqual([rule(4 * G, 16 * G), rule(0, int(15.7 * G)), rule(4 * G, 8 * G), rule(6 * G, 16 * G), rule(12 * G, 32 * G),
+                          rule(0, 0)], [True, True, False, False, False, False])
+        choices = Choices(Settings(), True)
+        self.assertEqual(choices.filter(["cpu_scene_v1", "ollama_text_v1", "ollama_text_v2"]), ["cpu_scene_v1"])
+        groups, news = window.catalog(choices, 4 * G, {}, {"d" * 64: ("qwen3.5:9b", "pro")}, 1, 16 * G)
+        self.assertEqual([group["id"] for group in groups], [CPU, OLLAMA, COMFY])  # No card switch without a card job.
+        (item,) = groups[1]["items"]
+        self.assertEqual((item["id"], item["on"], item["cpu"], item["state"], groups[1]["switch"]),
+                         ("qwen2.5-7b", False, True, "", True))
+        self.assertIn("bis du es einschaltest", groups[1]["note"])
+        choices.set_item("qwen2.5-7b", True)
+        self.assertEqual(choices.filter(["ollama_text_v1", "ollama_text_v2"]), ["ollama_text_v1"])
+        self.assertEqual(window.catalog(choices, 4 * G, {}, {}, 1, 16 * G)[0][1]["items"][0]["state"], "loading")
+        choices.set(CPU, False)
+        self.assertFalse(choices.allows("ollama_text_v1"))
+        # A job is taken with 7 GiB of memory available, and kept while 1 GiB is left.
+        self.assertEqual([guard.cpu_text_allowed((7 * G, 5, 0)), guard.cpu_text_allowed((6 * G, 5, 0)),
+                          guard.cpu_text_allowed((2 * G, 20, 0), True), guard.cpu_text_allowed((9 * G, 95, 0))],
+                         [True, False, True, False])
+        # The download asks for memory only, not for a card.
+        with patch.object(guard, "_cpu_text", [True]), patch.object(device_models, "model_space", return_value=50 * G), \
+             patch.object(device_models, "Nvidia", side_effect=OSError):
+            with patch.object(device_models, "host_memory_cpu", return_value=(9 * G, 0, 0)):
+                self.assertEqual(device_models.reserves(), "")
+            with patch.object(device_models, "host_memory_cpu", return_value=(6 * G, 0, 0)):
+                self.assertIn("7 GiB", device_models.reserves())
+
+    def test_processor_job_is_sized_and_leaves_memory(self):
+        import io, json
+        import compute_profiles as p
+        G = setup.GIB
+        spec = {"messages": [{"role": "user", "content": "Hallo"}], "max_tokens": 400, "temperature": 0.2, "json_mode": False}
+        answer = lambda: io.BytesIO(b'{"message":{"content":"Hi"},"done":true,"done_reason":"stop"}\n')
+        with patch.object(p, "direct_open", side_effect=lambda req, timeout: answer()) as sent:
+            with patch.object(guard, "_cpu_text", [True]), patch.object(guard, "host_memory_cpu", return_value=(9 * G, 0, 0)):
+                self.assertEqual(p.generate_text(spec, lambda: None, guarded=True), b"Hi")
+                body = json.loads(sent.call_args.args[0].data)
+                self.assertEqual((body["options"]["num_gpu"], body["options"]["num_ctx"], body["keep_alive"]), (0, 4096, 0))
+                self.assertEqual(sent.call_args.kwargs["timeout"], 600)
+                long = dict(spec, messages=[{"role": "user", "content": "x" * 40000}])
+                with self.assertRaises(RuntimeError):  # 32768 tokens of context need more memory than is free.
+                    p.generate_text(long, lambda: None, guarded=True)
+                with self.assertRaises(p.TextRejected):
+                    p.generate_text(dict(spec, version=2, tier="pro", num_ctx=8192, effort=None, timeout=60,
+                                         model_digest="a" * 64), lambda: None, guarded=True)
+            p.generate_text(spec, lambda: None, guarded=True)  # With a card the job keeps its fixed limits.
+            body = json.loads(sent.call_args.args[0].data)
+            self.assertEqual((body["options"]["num_gpu"], body["options"]["num_ctx"], "keep_alive" in body), (-1, 32768, False))
+        self.assertEqual([guard.cpu_context([{"content": "x" * n}], 400) for n in (100, 9000, 20000, 60000)], [4096, 8192, 16384, 32768])
 
     def test_window_states_and_news(self):
         G = setup.GIB

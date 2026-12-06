@@ -13,8 +13,9 @@ KEY = re.compile(r"[a-z0-9][a-z0-9.-]{0,63}")  # Catalog entry or model digest
 
 class Choices:
     """Resources and catalog entries. With a settings store the choice survives a restart."""
-    def __init__(self, settings=None):
+    def __init__(self, settings=None, cpu_text=False):
         self.settings = settings
+        self.cpu_text = cpu_text  # No card for text models: the processor runs them, once the owner switches it on.
         self.on = {name: bool(settings.get(SETTING[name], 1)) if settings else True for name in NAMES}
         self.items = {}
 
@@ -44,6 +45,8 @@ class Choices:
     def allows(self, profile):
         from device_catalog import BY_PROFILE
         entry = BY_PROFILE.get(profile)
+        if self.cpu_text and profile in (TEXT, TEXT2):
+            return profile == TEXT and self.on[CPU] and self.on[OLLAMA] and self.item(entry.id, False)
         return all(self.on[name] for name in NEEDS.get(profile, (CPU,))) and (entry is None or self.item(entry.id))
 
     def filter(self, profiles):

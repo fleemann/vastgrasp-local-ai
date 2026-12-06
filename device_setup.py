@@ -49,7 +49,13 @@ def gpu_memory():
 def plan(vram, ram=None):
     """Profiles this hardware can be admitted for, in the order they are set up. ram None skips the memory rule."""
     return ["cpu_scene_v1"] + [profile for profile, gib in START_VRAM.items()
-                               if (text_tier(vram, ram) if profile in TEXT_PROFILES else vram >= gib * GIB)]
+                               if (text_tier(vram, ram) if profile in TEXT_PROFILES else vram >= gib * GIB)
+                               ] + ([TEXT] if device_resources.cpu_text(vram, ram) else [])
+
+
+def cpu_mode():
+    """Whether this computer runs the text model on its processor."""
+    return device_resources.cpu_text(gpu_memory(), total_memory())
 
 
 def summary(vram, ram=None):
@@ -59,6 +65,9 @@ def summary(vram, ram=None):
                 "Textmodelle laufen teils auf der Karte, teils auf dem Prozessor.")
     if tier:
         return f"Grafikkarte mit {vram / GIB:.0f} GiB: CPU-Szenen und Textmodelle."
+    if device_resources.cpu_text(vram, ram):
+        return ("Dieser Rechner rendert CPU-Szenen. Das Textmodell kann auf dem Prozessor laufen, "
+                "sobald du es im Gerätefenster einschaltest.")
     if low_memory(vram):
         return (f"Grafikkarte mit {vram / GIB:.0f} GiB: Dieser Rechner rendert CPU-Szenen. "
                 f"Textmodelle brauchen mit dieser Karte {LOW_RAM + 1} GiB Arbeitsspeicher, es wird nichts heruntergeladen.")
@@ -269,16 +278,20 @@ def trial(name, digest, profile, report):
         return
     if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
         raise ValueError("Unbekanntes lokales Modell.")
+    on_cpu = device_resources.cpu_text_here()
+    floor = device_resources.CPU_SPEED if on_cpu else MIN_SPEED
     known = slow().get(digest)
-    if known:
+    if known and known[0] < floor:
         raise TooSlow(f"{name} ist auf diesem Rechner zu langsam für Aufträge "
-                      f"({known[0]:.0f} statt {MIN_SPEED} Token pro Sekunde) und wird nicht angeboten.")
+                      f"({known[0]:.0f} statt {floor} Token pro Sekunde) und wird nicht angeboten.")
     reason = reserves(profile)
     if reason:
         raise RuntimeError(reason.replace("Der Modelldownload", "Der Probelauf"))
     report(f"Probelauf mit {name}.")
     # The context and thread limits of a job decide how much of the model the card holds and how fast it answers.
     options = {"num_predict": 48, "num_ctx": 32768 if profile == TEXT else 8192, "num_thread": 2, "num_batch": 128}
+    if on_cpu:
+        options.update(num_gpu=0, num_ctx=4096, num_thread=device_resources.cpu_threads())
     reply = exchange(OLLAMA + "/chat", {"model": name, "stream": False, "keep_alive": 0, "options": options,
                                          "messages": [{"role": "user", "content": "Zähle von 1 bis 30."}]},
                      timeout=900, limit=1024**2)
@@ -287,14 +300,14 @@ def trial(name, digest, profile, report):
     if installed_digests().get(name) != digest:
         raise ValueError("Das Modell hat sich während des Probelaufs geändert.")
     spent = reply.get("eval_duration")
-    if type(spent) is int and spent > 0 and reply["eval_count"] * 1e9 / spent < MIN_SPEED:
+    if type(spent) is int and spent > 0 and reply["eval_count"] * 1e9 / spent < floor:
         speed = reply["eval_count"] * 1e9 / spent
         staged = slow_file().with_suffix(".tmp")
         target.parent.mkdir(parents=True, exist_ok=True)
         staged.write_text(json.dumps(dict(slow(), **{digest: [round(speed, 1), int(time.time())]})), encoding="ascii")
         os.replace(staged, slow_file())
         raise TooSlow(f"{name} ist auf diesem Rechner zu langsam für Aufträge "
-                      f"({speed:.0f} statt {MIN_SPEED} Token pro Sekunde) und wird nicht angeboten.")
+                      f"({speed:.0f} statt {floor} Token pro Sekunde) und wird nicht angeboten.")
     target.parent.mkdir(parents=True, exist_ok=True)
     staged = target.with_suffix(".tmp")
     staged.write_text(json.dumps(sorted(proven() | {digest})), encoding="ascii")
@@ -404,10 +417,17 @@ def run(report, stop, platform=None, allowed=None, consent=None, offer=None):
     report(summary(vram, ram))
     if TEXT not in plan(vram, ram):
         return None
+    on_cpu = device_resources.cpu_text(vram, ram)
+    if on_cpu and not allowed:
+        return None  # On the processor only after the owner's switch.
     legacy = False
-    approved = platform is None
+    approved = platform is None or on_cpu
     while not stop.is_set():
-        if allowed and not allowed(TEXT2):
+        if on_cpu and not allowed(TEXT):
+            report(summary(vram, ram))
+            stop.wait(5)
+            continue
+        if not on_cpu and allowed and not allowed(TEXT2):
             report("Grafikkarte oder Ollama ist abgeschaltet: Es wird nichts installiert oder heruntergeladen.")
             stop.wait(5)
             continue

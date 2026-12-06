@@ -11,7 +11,7 @@ python3 "$root/packaging/payload.py" "$pkg/usr/lib/vastgrasp"
 mkdir -p "$pkg/DEBIAN" "$pkg/usr/bin"
 cat > "$pkg/DEBIAN/control" <<'EOF'
 Package: vastgrasp-local-ai
-Version: 1.11.0
+Version: 1.12.0
 Architecture: all
 Maintainer: VastGrasp
 Depends: ffmpeg, python3 (>= 3.8), ca-certificates, python3-gi, gir1.2-gtk-4.0, gir1.2-webkit-6.0, xdg-utils
