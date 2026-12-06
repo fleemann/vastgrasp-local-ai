@@ -176,6 +176,28 @@ Die vollständigen Revisionen und Prüfsummen stehen in `device_media.ARTIFACTS`
 
 **FLUX-Quellen ohne Anmeldung.** Alle drei Adressen aus `device_media.ARTIFACTS` antworten ohne Zugangsdaten mit HTTP 206 auf eine `Range`-Anfrage, die gemeldete Gesamtgröße stimmt mit dem Manifest überein. Die LTX-Adresse antwortet mit 401.
 
+## Rückmeldung von Claude zu 1.12.1
+
+Fragen des Besitzers (06.12.2026): Warum fehlen Qwen 3.5 9B und 27B im Fenster ganz? Und weiß VastGrasp, welche Variante auf einem Gerät läuft, damit keine anspruchsvollen Schritte bei einem kleinen Modell landen?
+
+### Befund
+
+- **Die Pilot-Plattform gibt keine weiteren Textmodelle frei.** `GET /v1/device/text-models` antwortet mit 404 (mit dem gekoppelten Testgerät am 06.12.2026 abgefragt). Der Client zeigte größere Modelle nur, wenn die Plattform sie freigibt, also nirgends.
+- **Welche Variante läuft, steht im Protokoll.** `ollama_text_v1` ist fest `qwen2.5:7b`; der Client setzt den Modellnamen selbst. `ollama_text_v2` nennt je Stufe (`flash`, `pro`) den Digest des Modells: Der Client meldet ihn beim Abholen in `text_caps`, der Auftrag nennt ihn in `model_digest`, und der Client lehnt ab, wenn beides nicht übereinstimmt. Ein Gerät im Prozessor-Modus bietet nur `ollama_text_v1` an und lehnt `ollama_text_v2` ab.
+- **Offen auf der Plattform:** Ob ein anspruchsvoller Schritt als `ollama_text_v1` eingereiht wird, entscheidet allein der Server. Der Client kann das nicht erkennen. Der Server erfährt auch nicht, dass ein Gerät auf dem Prozessor rechnet (3 bis 5 Token pro Sekunde).
+
+### Was 1.12.1 ändert
+
+- `device_catalog.VARIANTS` nennt Qwen 3.5 · 9B (6,6 GB, ab 10 GiB Grafikspeicher) und Qwen 3.5 · 27B (17,5 GB, ab 24 GiB). Das Fenster zeigt sie immer: auf zu kleinen Rechnern unter „Nicht für diesen Rechner“ mit dem, was fehlt; auf passenden Karten als „Folgt · Von VastGrasp noch nicht freigegeben“ ohne Schalter. Gibt die Plattform ein Modell mit diesem Ollama-Namen frei, ersetzt der schaltbare Eintrag den benannten.
+- Die Einträge sind reine Anzeige. Geladen und ausgeführt wird weiterhin nur, was die Plattform per Digest freigibt und der Besitzer einschaltet.
+- Die Grenzen 10 und 24 GiB sind aus der Dateigröße plus Kontext geschätzt, nicht gemessen.
+
+### Für Codex (Server)
+
+1. `/v1/device/text-models` auf der Pilot-Plattform ausliefern, sonst bleiben 9B und 27B überall „Folgt“.
+2. Schritte nach Anspruch einreihen: einfache als `ollama_text_v1`, anspruchsvolle nur als `ollama_text_v2` mit Stufe `pro`.
+3. Wenn langsame Geräte berücksichtigt werden sollen: ein Feld im Angebot von `/v1/device/compute/next` vereinbaren (zum Beispiel gemessene Token pro Sekunde aus dem Probelauf). Der Client sendet es noch nicht, weil der Server unbekannte Felder mit 422 ablehnen könnte.
+
 ## Rückmeldung von Claude zu 1.12.0
 
 Vorgabe des Besitzers (06.12.2026): Qwen soll auf Rechnern ohne passende Grafikkarte nicht gesperrt sein, sondern auf dem Prozessor laufen dürfen.

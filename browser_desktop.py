@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import device_setup
 from compute_profiles import MODEL, TEXT
-from device_catalog import BY_ID, BY_PROFILE, ENTRIES, REVISION, blocked, fits, lacking
+from device_catalog import BY_ID, BY_PROFILE, ENTRIES, PENDING, REVISION, VARIANTS, blocked, fits, lacking, variant_lacking
 from device_choices import CPU, GPU, OLLAMA, COMFY, NAMES, Choices
 from device_desktop import Controls, session
 from device_link import SITES, open_browser
@@ -268,6 +268,17 @@ def catalog(choices, vram, installed, offers, seen, ram=None):
         if kind == OLLAMA and items and not cpu:
             items += [offered(digest, *offer) for digest, offer in offers.items()]
         more = [beyond(entry) for entry in ENTRIES if entry.kind == kind and entry not in shown]
+        if kind == OLLAMA:
+            # Larger models are always named. Without the platform's approval none of them can be switched on.
+            named = set() if cpu else {name for name, role in offers.values()}
+            for variant in VARIANTS:
+                row = {"id": variant.id, "title": variant.title, "text": variant.text,
+                       "size": f"rund {variant.size / 10**9:.0f} GB", "parts": [], "fresh": False}
+                need = variant_lacking(variant, vram or 0)
+                if need or cpu or not items:
+                    more.append(dict(row, need=need or lacking(BY_PROFILE[TEXT], vram, ram)))
+                elif variant.name not in named:
+                    items.append(dict(row, text=PENDING, on=False, slow=False, state="soon"))
         if not items:
             note += " Für diesen Rechner ist noch nichts dabei."
         groups.append({"id": kind, "label": label, "note": note, "on": choices.on[kind], "switch": bool(items),

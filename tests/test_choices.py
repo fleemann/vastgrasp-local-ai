@@ -89,14 +89,22 @@ class Switches(unittest.TestCase):
         self.assertEqual(small[1]["more"][0]["need"], "Braucht mit dieser Karte 16 GiB Arbeitsspeicher. Dieser Rechner hat 8 GiB.")
         # Text models and workflows are always listed. What does not fit has no switch and names what it needs.
         beyond = lambda vram: [(g["id"], [(i["id"], i["need"]) for i in g["more"]]) for g in groups(vram)[1:]]
-        self.assertEqual(beyond(0), [("ollama", [("qwen2.5-7b", "Braucht eine NVIDIA-Grafikkarte.")]),
+        self.assertEqual(beyond(0), [("ollama", [("qwen2.5-7b", "Braucht eine NVIDIA-Grafikkarte."),
+                                                 ("qwen3.5-9b", "Braucht eine NVIDIA-Grafikkarte mit 10 GiB."),
+                                                 ("qwen3.5-27b", "Braucht eine NVIDIA-Grafikkarte mit 24 GiB.")]),
                                      ("comfy", [(i, "Braucht eine NVIDIA-Grafikkarte.") for i in ("flux2-klein-4b", "ltx-2.5")])])
-        self.assertEqual(beyond(4 * G)[0][1], [("qwen2.5-7b", "Braucht 6 GiB Grafikspeicher. Dieser Rechner hat 4 GiB.")])
+        self.assertEqual(beyond(4 * G)[0][1][0], ("qwen2.5-7b", "Braucht 6 GiB Grafikspeicher. Dieser Rechner hat 4 GiB."))
         self.assertEqual(beyond(4 * G)[-1][1][0], ("flux2-klein-4b", "Braucht 10 GiB Grafikspeicher. Dieser Rechner hat 4 GiB."))
         self.assertEqual(beyond(12 * G)[-1], ("comfy", [("ltx-2.5", "Braucht 23 GiB Grafikspeicher. Dieser Rechner hat 12 GiB.")]))
         self.assertFalse(any("on" in i for g in groups(4 * G) for i in g["more"]))
+        # The larger text models are named everywhere: with what they need, or as not approved yet.
+        self.assertEqual(dict(beyond(8 * G))["ollama"], [("qwen3.5-9b", "Braucht 10 GiB Grafikspeicher. Dieser Rechner hat 8 GiB."),
+                                                    ("qwen3.5-27b", "Braucht 24 GiB Grafikspeicher. Dieser Rechner hat 8 GiB.")])
+        big = groups(24 * G)[2]["items"]
+        self.assertEqual([(i["id"], i["state"], i["text"]) for i in big[1:]],
+                         [(v, "soon", "Von VastGrasp noch nicht freigegeben.") for v in ("qwen3.5-9b", "qwen3.5-27b")])
         self.assertEqual(ids(8 * G), [("cpu", []), ("gpu", []), ("ollama", ["qwen2.5-7b"])])
-        self.assertEqual(ids(12 * G), [("cpu", []), ("gpu", []), ("ollama", ["qwen2.5-7b"]), ("comfy", ["flux2-klein-4b"])])
+        self.assertEqual(ids(12 * G), [("cpu", []), ("gpu", []), ("ollama", ["qwen2.5-7b", "qwen3.5-9b"]), ("comfy", ["flux2-klein-4b"])])
         self.assertEqual(ids(24 * G)[-1], ("comfy", ["flux2-klein-4b", "ltx-2.5"]))
 
     def test_small_card_is_admitted_with_its_own_floor(self):
@@ -179,7 +187,8 @@ class Switches(unittest.TestCase):
         groups, news = window.catalog(choices, 24 * G, {"qwen2.5:7b": "a" * 64}, {digest: ("qwen3.5:9b", "pro")}, 1)
         text, media = groups[2]["items"], groups[3]["items"]
         self.assertEqual([(i["title"], i["state"], i["on"], i["fresh"]) for i in text],
-                         [("Qwen 2.5 · 7B", "ready", True, False), ("qwen3.5:9b", "", False, True)])
+                         [("Qwen 2.5 · 7B", "ready", True, False), ("qwen3.5:9b", "", False, True),
+                          ("Qwen 3.5 · 27B", "soon", False, False)])  # Approved models replace their named variant.
         self.assertEqual(news, ["qwen3.5:9b"])
         # No media runtime is released: both workflows are announced without a switch.
         self.assertEqual([i["state"] for i in media], ["soon", "soon"])

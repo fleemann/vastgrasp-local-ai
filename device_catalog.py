@@ -43,6 +43,33 @@ ENTRIES = (
     media("ltx-2.5", "LTX 2.5", "Workflow für Videos aus Text und Bild.", LTX),
 )
 BY_ID = {entry.id: entry for entry in ENTRIES}
+
+
+@dataclass(frozen=True)
+class Variant:
+    """A larger text model the window names. It runs only once the platform approves its digest."""
+    id: str
+    title: str
+    text: str
+    name: str   # Ollama name the platform's approval is matched by
+    size: int   # Download in bytes
+    vram: int   # GiB of graphics memory that hold the model with its context
+
+
+VARIANTS = (
+    Variant("qwen3.5-9b", "Qwen 3.5 · 9B", "Ausführlichere Antworten. Ollama-Modell qwen3.5:9b.", "qwen3.5:9b", 66 * 10**8, 10),
+    Variant("qwen3.5-27b", "Qwen 3.5 · 27B", "Anspruchsvolle Schritte. Ollama-Modell qwen3.5:27b.", "qwen3.5:27b", 175 * 10**8, 24),
+)
+PENDING = "Von VastGrasp noch nicht freigegeben."
+
+
+def variant_lacking(variant, vram):
+    """What this computer lacks for a larger text model. Empty if its card holds it."""
+    if vram >= variant.vram * GIB:
+        return ""
+    if not vram:
+        return f"Braucht eine NVIDIA-Grafikkarte mit {variant.vram} GiB."
+    return f"Braucht {variant.vram} GiB Grafikspeicher. Dieser Rechner hat {vram / GIB:.0f} GiB."
 BY_PROFILE = {entry.profile: entry for entry in ENTRIES}
 
 
