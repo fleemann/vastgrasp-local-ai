@@ -17,6 +17,7 @@ from device_choices import COMFY, CPU, GPU, OLLAMA, Choices
 from device_desktop import Controls
 
 SCENE = supervisor.cpu_scene.PROFILE
+guard.MEASURED = True  # The card rule of the systems with a measured trial run.
 # The test computer may be a laptop on its battery. Each test states the power source it means.
 supervisor.on_battery = device_models.on_battery = lambda: False
 TOKEN = "dev_" + "a" * 40
@@ -159,15 +160,16 @@ class Switches(unittest.TestCase):
             self.assertIs(setup.approved_models(*args, consent.__contains__, lambda *offer: None), True)
             self.assertEqual(pulls, ["qwen3.5:9b"])
 
-    def test_edge_window_command(self):
+    def test_native_window_program(self):
         if sys.platform != "win32":
             self.skipTest("Windows only")
         import windows_startup
-        command = windows_startup.app_window("http://127.0.0.1:1/#k")
-        if command:  # Edge is part of Windows 11. Without it the window opens as a browser tab.
-            self.assertTrue(Path(command[0]).is_file())
-            self.assertIn("--app=http://127.0.0.1:1/#k", command)
-            self.assertTrue(any(part.startswith("--user-data-dir=") and "VastGrasp" in part for part in command))
+        program = windows_startup.window_program()
+        # The installed package carries its own window. No browser is involved.
+        self.assertEqual(program, windows_startup.ENTRY.with_name("VastGrasp.exe") if program else None)
+        if (windows_startup.ENTRY.parent / "runtime").is_dir():
+            self.assertTrue(program and program.is_file())
+        self.assertFalse(hasattr(windows_startup, "app_window"))
 
     def supervise(self, controls, found, events):
         """Run the supervisor on a fake clock. events maps a second to a callable."""

@@ -23,6 +23,7 @@ START_VRAM = {"ollama_text_v1": 8, "ollama_text_v2": 8, "flux_image_v1": 10, "lt
 # model is only offered after its trial run reached MIN_SPEED under the limits of a real job.
 # Media graphs have no such mode here.
 LOW_VRAM = 6
+MEASURED = sys.platform == "win32"  # Only there a trial run measures a partly loaded model before it is offered.
 LOW_RAM = 15   # Computers sold with 16 GiB report a little less.
 MIN_SPEED = 6  # Tokens per second. The CPU alone stays below it, a card that holds the model is far above.
 TEXT_PROFILES = ("ollama_text_v1", "ollama_text_v2")
@@ -30,7 +31,7 @@ TEXT_PROFILES = ("ollama_text_v1", "ollama_text_v2")
 
 def low_memory(total):
     """Whether a card of this size in bytes runs text models partly on the CPU."""
-    return LOW_VRAM * GIB <= total < START_VRAM["ollama_text_v1"] * GIB
+    return MEASURED and LOW_VRAM * GIB <= total < START_VRAM["ollama_text_v1"] * GIB
 
 
 def text_tier(vram, ram=None):

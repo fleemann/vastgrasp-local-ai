@@ -11,7 +11,7 @@ import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 
-VERSION = "1.10.0"
+VERSION = "1.11.0"
 FFMPEG_ZIP = "ffmpeg-9.1-essentials_build.zip"
 FFMPEG_ZIP_SHA256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
 ENCODER = "ffmpeg-9.1-essentials_build/bin/ffmpeg.exe"
@@ -75,7 +75,7 @@ def compile_msi(work):
     raise RuntimeError("WiX 3 candle.exe and light.exe must be in the same WiX bin directory")
 
 
-def build(runtime, output, ffmpeg_zip):
+def build(runtime, output, ffmpeg_zip, window=None):
     if digest(runtime) != RUNTIME_SHA256:
         raise ValueError("Unexpected SHA-256 for the Python 3.14.10 x64 embeddable runtime")
     with tempfile.TemporaryDirectory() as tmp:
@@ -87,6 +87,10 @@ def build(runtime, output, ffmpeg_zip):
             archive.extractall(work / "runtime")
         stage(work)
         stage_encoder(work, ffmpeg_zip)
+        if window:  # The native device window, built on Windows with window.ps1.
+            shutil.copyfile(window, work / "VastGrasp.exe")
+        else:
+            print("No --window given: this MSI shows the device page in a browser tab.", file=sys.stderr)
         tag = ET.SubElement
         wix = ET.Element("Wix", xmlns="http://schemas.microsoft.com/wix/2006/wi")
         product = tag(wix, "Product", Id=guid("Product/"+VERSION), UpgradeCode=str(UPGRADE),
@@ -106,6 +110,8 @@ def build(runtime, output, ffmpeg_zip):
         tag(base, "Directory", Id="ProgramMenuFolder")
         feature = tag(product, "Feature", Id="Client", Title="VastGrasp Lokale KI", Level="1")
         paths = [work / Path(name).name for name in FILES]
+        if window:
+            paths.append(work / "VastGrasp.exe")
         for name in ("runtime", "bin", "licenses"):
             paths.extend((work / name).iterdir())
         for path in sorted(paths):
@@ -142,5 +148,6 @@ if __name__ == "__main__":
     parser.add_argument("python_zip",type=Path)
     parser.add_argument("output",type=Path)
     parser.add_argument("--ffmpeg-zip", type=Path, help="Gyan FFmpeg 9.1 essentials ZIP (default: beside Python ZIP)")
+    parser.add_argument("--window", type=Path, help="VastGrasp.exe from packaging/windows/window.ps1")
     args=parser.parse_args()
-    build(args.python_zip, args.output, args.ffmpeg_zip or args.python_zip.with_name(FFMPEG_ZIP))
+    build(args.python_zip, args.output, args.ffmpeg_zip or args.python_zip.with_name(FFMPEG_ZIP), args.window)

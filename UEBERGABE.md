@@ -148,6 +148,40 @@ Die vollständigen Revisionen und Prüfsummen stehen in `device_media.ARTIFACTS`
 
 **FLUX-Quellen ohne Anmeldung.** Alle drei Adressen aus `device_media.ARTIFACTS` antworten ohne Zugangsdaten mit HTTP 206 auf eine `Range`-Anfrage, die gemeldete Gesamtgröße stimmt mit dem Manifest überein. Die LTX-Adresse antwortet mit 401.
 
+## Rückmeldung von Claude zu 1.11.0
+
+Vorgabe des Besitzers (06.12.2026): Das Gerätefenster muss eine eigene Anwendung sein, auf jedem System dieselbe. Ein Edge-Fenster im App-Modus ist keine Anwendung, und unter Linux fehlte das neue Fenster ganz.
+
+### Was vorher falsch war
+
+- **Linux zeigte das alte Fenster.** `packaging/device.py` startete unter Linux weiter `device_desktop.desktop` (das frühere Gtk-Fenster ohne Freigaben, Katalog, Sprache). Alles, was seit 1.7.0 am Fenster entstand, gab es nur unter Windows.
+- **Windows zeigte eine Webseite in Microsoft Edge** (`msedge --app=…`), mit eigenem Edge-Profil.
+- **Im Git lag nur Quellcode.** Ein ladbares Paket gab es bis zur Vorabversion `v1.10.0-test` nicht, für Linux gar keines mit dem neuen Stand.
+
+### Was 1.11.0 ändert
+
+- **Windows: natives Programm.** `packaging/windows/window.cs` (C#/WPF, .NET Framework 4.8, in Windows 10/11 enthalten), gebaut mit `packaging/windows/window.ps1` zum mitinstallierten `VastGrasp.exe`. Kein Browser, keine WebView, kein Edge-Profil. Der Client startet es und übergibt Adresse und Zugriffsschlüssel über die Standardeingabe; das Fenster spricht nur mit `127.0.0.1` (kein Proxy, keine Weiterleitungen). Ein zweiter Start holt das offene Fenster nach vorn.
+- **Linux: eigenes GTK-4-Fenster.** `linux_window.py` (GTK 4 + WebKitGTK 6.0) zeigt dieselbe Oberfläche wie Windows. Adresse über die Standardeingabe, nur `http://127.0.0.1:<Port>` erlaubt, flüchtige Sitzung, https-Links gehen in den Standardbrowser. Fehlt WebKitGTK 6.0, öffnet sich die Seite im Standardbrowser.
+- **Ein Fensterinhalt für alle Systeme.** `packaging/device.py` startet überall `browser_desktop.desktop`. `device_desktop.py` liefert nur noch die Sitzung.
+- **Einstellungen ohne Windows.** `device_settings.py` speichert Schalter, Pause und „Gesehen“ in `~/.local/share/vastgrasp-device/settings.json` (0600). Vorher galten sie unter Linux und macOS nur bis zum Beenden.
+- **Trennen** wird im Fenster selbst bestätigt, nicht mehr über einen Browserdialog.
+- **Kartenregel.** Die 6-GiB-Stufe und die Tempomessung gelten nur unter Windows (`device_resources.MEASURED`), weil nur dort gemessen wurde. Linux und macOS bleiben bei 8 GiB.
+- **Linux-Paket.** `packaging/linux/build-deb.sh` baut Version 1.11.0 und verlangt `gir1.2-webkit-6.0` (Ubuntu 24.04 oder neuer, Debian 13).
+
+### Belegt
+
+- Windows-Suiten gegen das entpackte Paket 1.11.0: check, test_windows_cpu 8/8, test_native_desktop 6/6, test_setup 17/17, test_disconnect 6/6, test_media 5/5, test_choices 13/13, test_text 4/4, native_pairing, native_acceptance.
+- Das native Fenster lief gegen einen Testclient: deutsch und englisch, Rechner mit 4 GiB und mit 24 GiB, Schalter, „Neu im Katalog“.
+- Linux (Ubuntu 24.04 in WSL): 105 Tests, ein bekannter Fehler (`start.sh` mit CRLF im Windows-Checkout). Das .deb wurde installiert, `vastgrasp` gestartet, das Fenster erschien und zeigte den echten Client (Kopplung gestartet, Freigaben, Katalog).
+
+### Nicht belegt
+
+- 1.11.0 ist auf keinem Rechner per MSI installiert. Auf dem Testlaptop läuft 1.9.0.
+- Das native Windows-Fenster lief nicht am installierten, gekoppelten Client; Verbinden und Trennen wurden darin nicht ausgelöst.
+- Linux: Kopplung, Aufträge, Autostart und das Paket auf einem echten Ubuntu-Desktop. Unter Linux gibt es keinen Hintergrundbetrieb: Der Client arbeitet, solange das Fenster offen ist.
+- macOS: weiter Standardbrowser, nichts getestet.
+- Nur unter Windows: automatische Ollama-Installation, Probelauf mit Tempomessung, Autostart.
+
 ## Rückmeldung von Claude zu 1.10.0
 
 Vorgaben des Besitzers (06.12.2026): Wenig Grafikspeicher nutzen, wenn es sich lohnt, und im Client genau festlegen, bei welchen Karten und wie viel Arbeitsspeicher das der Fall ist. Auf Laptops Aufträge nur am Netzteil. Niemand soll seinen Rechner wegen VastGrasp nur noch eingeschränkt nutzen können. Nicht alles ist testbar: recherchieren, bewerten, umsetzen.
@@ -446,7 +480,8 @@ Für einen Rechner, dessen Besitzer der Plattform vertraut, ist das Risiko gerin
 sudo apt install msitools wixl
 curl -fsSLO https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip
 curl -fsSLO https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip
-python3 packaging/windows/build.py python-3.14.10-embed-amd64.zip VastGrasp-x64-test.msi
+powershell.exe -ExecutionPolicy Bypass -File packaging/windows/window.ps1 'C:\Pfad\VastGrasp.exe'   # natives Fenster, nur unter Windows baubar
+python3 packaging/windows/build.py python-3.14.10-embed-amd64.zip VastGrasp-x64-test.msi --window /mnt/c/Pfad/VastGrasp.exe
 ```
 
 Installation wie beim Nutzer: `msiexec /i VastGrasp-x64-test.msi /qb`. Ohne Installation prüfen: `msiexec /a VastGrasp-x64-test.msi /qn TARGETDIR=C:\Pfad\entpackt`, dann die Tests aus `packaging/windows/README.md` mit `runtime\python.exe -I` aus dem entpackten Ordner starten.

@@ -13,6 +13,9 @@ sys.path.insert(0, str(ROOT))
 import browser_desktop as window
 import device_text as text
 from device_choices import Choices
+import device_resources
+
+device_resources.MEASURED = True
 
 GERMAN = re.compile(r"[äöüßÄÖÜ]|\b(der|die|das|und|oder|wird|nicht|für|mit|ist)\b")
 

@@ -13,6 +13,22 @@ import browser_desktop as dashboard
 import device_resources as resources
 
 
+class Memory:
+    """Settings that stay in the test. The real ones live in this user's private device folder."""
+    def __init__(self):
+        self.values = {}
+
+    def get(self, name, default=0):
+        return self.values.get(name, default)
+
+    def put(self, name, value):
+        self.values[name] = int(value)
+
+
+dashboard.FileSettings = Memory
+dashboard.WINDOW = None  # No real window. Each test names the browser it opens.
+
+
 class NativeDesktop(unittest.TestCase):
     def test_worker_preserves_final_message_when_windows_pipe_closes(self):
         from device_supervisor import Worker
@@ -32,6 +48,62 @@ class NativeDesktop(unittest.TestCase):
                 self.assertTrue(resources.cpu_scene_allowed((resources.GIB, 78, 0), active=True))
                 self.assertFalse(resources.cpu_scene_allowed((resources.GIB-1, 0, 0), active=True))
                 self.assertFalse(resources.cpu_scene_allowed((2*resources.GIB, 0, 100), active=True))
+
+    def test_linux_window_gets_its_address_through_a_pipe(self):
+        started = []
+
+        class Window:
+            def __init__(self, code):
+                self.code, self.sent, self.stdin = code, [], self
+
+            def write(self, data):
+                self.sent.append(data)
+
+            def close(self):
+                pass
+
+            def wait(self, timeout):
+                if self.code is None:
+                    raise dashboard.subprocess.TimeoutExpired("window", timeout)
+                return self.code
+
+        def popen(code):
+            def start(command, **options):
+                started.append(command)
+                return windows.setdefault(len(started), Window(code))
+            return start
+
+        url, browsers, windows = "http://127.0.0.1:5/#secret", [], {}
+        with patch.object(dashboard.sys, "platform", "linux"), patch.object(dashboard, "startup", None), \
+             patch.object(dashboard, "WINDOW", Path("linux_window.py")), patch.object(dashboard, "open_browser", browsers.append):
+            with patch.object(dashboard.subprocess, "Popen", popen(None)):
+                window = dashboard.open_window(url)
+            # The key is not on the command line, where other users of the computer could read it.
+            self.assertEqual((window.sent, browsers), ([(url + "\n").encode()], []))
+            self.assertFalse(any("secret" in part for part in started[0]))
+            with patch.object(dashboard.subprocess, "Popen", popen(3)):  # GTK or WebKit missing.
+                self.assertIsNone(dashboard.open_window(url))
+            self.assertEqual(browsers, [url])
+        source = (Path(dashboard.__file__).with_name("linux_window.py")).read_text(encoding="utf-8")
+        self.assertIn("sys.stdin.readline()", source)
+        self.assertNotIn("sys.argv", source)
+
+    def test_choices_survive_a_restart_without_windows(self):
+        import tempfile
+        from device_choices import Choices
+        from device_settings import FileSettings
+        with tempfile.TemporaryDirectory() as folder:
+            choices = Choices(FileSettings(folder))
+            choices.set("cpu", False)
+            choices.set_item("qwen2.5-7b", False)
+            again = Choices(FileSettings(folder))
+            self.assertEqual((again.on["cpu"], again.on["gpu"], again.item("qwen2.5-7b"), again.decided("flux2-klein-4b")),
+                             (False, True, False, False))
+            (Path(folder) / "settings.json").write_text("{broken")
+            self.assertTrue(Choices(FileSettings(folder)).on["cpu"])  # An unreadable file leaves the defaults.
+            if sys.platform != "win32":
+                FileSettings(folder).put("AllowCpu", 0)
+                self.assertEqual((Path(folder) / "settings.json").stat().st_mode & 0o777, 0o600)
 
     def test_dashboard_requires_local_origin_and_per_launch_secret(self):
         urls = []

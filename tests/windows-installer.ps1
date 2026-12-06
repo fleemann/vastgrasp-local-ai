@@ -11,7 +11,10 @@ if (-not (Get-Command ffprobe -ErrorAction SilentlyContinue)) {
   if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
 $msi = Join-Path $work 'VastGrasp-x64.msi'
-python packaging/windows/build.py $zip $msi --ffmpeg-zip $encoder
+$window = Join-Path $work 'VastGrasp.exe'
+powershell -ExecutionPolicy Bypass -File packaging/windows/window.ps1 $window
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+python packaging/windows/build.py $zip $msi --ffmpeg-zip $encoder --window $window
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $install = Start-Process msiexec -Wait -PassThru -ArgumentList "/i `"$msi`" /qn /norestart"
 if ($install.ExitCode -notin 0,3010) { throw "MSI installation failed: $($install.ExitCode)" }

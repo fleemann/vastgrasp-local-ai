@@ -39,10 +39,8 @@ def main():
         return report_profiles()
     if args.own or args.earn:
         return run_worker(args)
-    if sys.platform in ("win32", "darwin"):
-        from browser_desktop import desktop
-    else:
-        from device_desktop import desktop
+    # Every system shows the same device window. On Linux it is a GTK window of its own.
+    from browser_desktop import desktop
     if sys.platform == "win32":
         if desktop("staging" if args.staging else "pilot", args.background) == "restart":
             import subprocess

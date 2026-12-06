@@ -2,6 +2,7 @@
 import hmac
 import json
 import math
+from pathlib import Path
 import secrets
 import socket
 import subprocess
@@ -17,6 +18,7 @@ from device_choices import CPU, GPU, OLLAMA, COMFY, NAMES, Choices
 from device_desktop import Controls, session
 from device_link import SITES, open_browser
 from device_resources import low_memory
+from device_settings import FileSettings
 from device_text import UI, language, localized
 
 # Windows keeps the worker running without its browser tab. Other systems stop with the tab.
@@ -43,6 +45,7 @@ section{margin-bottom:.9rem;padding:1.1rem 1.25rem;border:1px solid var(--line);
 h2{margin:0 0 .15rem;font-size:.78rem;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--soft)}
 h3{margin:0;font-size:1rem;font-weight:650}p{margin:.2rem 0 0;color:var(--soft)}
 #link{display:block;margin-top:.2rem;font-size:1.25rem;font-weight:650}
+#ask{margin-top:.9rem;padding:.9rem 1rem;border-radius:.8rem;background:var(--warn-tint)}#ask p{margin:0;color:var(--ink)}
 .actions{display:flex;gap:.5rem;margin-top:.9rem}
 button{font:inherit;font-weight:600;color:var(--ink);padding:.5rem 1.1rem;border:1px solid #c5d1cc;border-radius:.65rem;background:#fff;cursor:pointer}
 button:hover{background:var(--page)}button.main{border-color:var(--brand);background:var(--brand);color:#fff}button.main:hover{background:#123c32}
@@ -71,7 +74,9 @@ footer{margin:.4rem .5rem 0;font-size:.82rem;color:var(--soft)}
 <main>
 <section><h2>Verbindung</h2><strong id="link">Verbindung wird geprüft</strong>
 <p role="status" id="status">Geräteclient startet.</p>
-<div class="actions"><button id="retry" class="main" hidden>Verbinden</button><button id="forget" hidden>Trennen</button></div></section>
+<div class="actions"><button id="retry" class="main" hidden>Verbinden</button><button id="forget" hidden>Trennen</button></div>
+<div id="ask" hidden><p>Dieses Gerät trennen? Der Geräteschlüssel wird auf der Plattform widerrufen und von diesem Rechner gelöscht.</p>
+<div class="actions"><button id="sure" class="main">Gerät trennen</button><button id="keep">Abbrechen</button></div></div></section>
 <section id="banner" hidden><div><h3>Neu im Katalog</h3><p id="news"></p></div><button id="seen">Gesehen</button></section>
 <section><h2>Freigaben</h2><p>Lege fest, was dieser Rechner für Aufträge verwenden darf. Eine Änderung gilt sofort.</p>
 <div id="groups"></div><p id="setup">Hardware wird geprüft.</p></section>
@@ -161,6 +166,7 @@ async function request(action,extra){
  find("retry").hidden=!data.retry;
  find("retry").textContent=t(data.revoking?"Widerruf wiederholen":"Verbinden");
  find("forget").hidden=!data.paired||data.revoking;
+ if(find("forget").hidden)find("ask").hidden=true;
  find("pause").checked=!data.paused;
  find("pause").disabled=data.stopped||!data.running&&!data.paused;
  find("stop").disabled=data.stopped;
@@ -180,7 +186,9 @@ async function refresh(action,extra){
 }
 for (const action of ["retry","stop","seen"])find(action).onclick=()=>refresh(action);
 for (const action of ["pause","autostart"])find(action).onchange=()=>refresh(action);
-find("forget").onclick=()=>{if(confirm(t("Dieses Gerät trennen? Der Geräteschlüssel wird auf der Plattform widerrufen und von diesem Rechner gelöscht.")))refresh("forget");};
+find("forget").onclick=()=>{find("ask").hidden=false;};
+find("keep").onclick=()=>{find("ask").hidden=true;};
+find("sure").onclick=()=>{find("ask").hidden=true;refresh("forget");};
 refresh("status");
 </script></html>"""
 
@@ -203,7 +211,7 @@ NOTES = {
           "dieses Fenster erneut. „Beenden“ stoppt die Aufträge bis zum nächsten Start. „Trennen“ widerruft den "
           "Geräteschlüssel auf der Plattform.",
     False: "Die Einrichtung läuft automatisch und richtet sich nach der Hardware dieses Rechners. "
-           "„Beenden“ stoppt die Aufträge auf diesem Gerät.",
+           "Der Client arbeitet, solange dieses Fenster offen ist. „Beenden“ stoppt die Aufträge auf diesem Gerät.",
 }
 
 
@@ -260,16 +268,40 @@ def catalog(choices, vram, installed, offers, seen, ram=None):
     return groups, [entry["title"] for group in groups for entry in group["items"] if entry["fresh"]]
 
 
+WINDOW = Path(__file__).resolve().with_name("linux_window.py")
+
+
 def open_window(url):
-    """Own window without browser controls where the system offers one, else a tab in the default browser."""
-    command = getattr(startup, "app_window", lambda url: None)(url) if startup else None
-    if command:
+    """Own window without browser controls where the system offers one, else a tab in the default browser.
+
+    Returns the process of a window whose closing ends the client, else None.
+    """
+    program = getattr(startup, "window_program", lambda: None)() if startup else None
+    if program:
         try:
-            subprocess.Popen(command, close_fds=True)
-            return
+            # Windows: a native program. It gets the local address and the access key through a pipe.
+            native = subprocess.Popen([str(program)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL, close_fds=True)
+            native.stdin.write((url.replace("/#", " ", 1) + "\n").encode("ascii"))
+            native.stdin.close()
+            return None  # The client keeps working after this window is closed.
+        except OSError:
+            pass
+    if sys.platform.startswith("linux") and WINDOW:
+        try:
+            # The address carries the access key. It goes through a pipe, not through the command line.
+            window = subprocess.Popen([sys.executable, "-I", str(WINDOW)],
+                                      stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+            window.stdin.write((url + "\n").encode("ascii"))
+            window.stdin.close()
+            try:
+                window.wait(timeout=3)  # GTK or WebKit missing: the window gives up at once.
+            except subprocess.TimeoutExpired:
+                return window
         except OSError:
             pass
     open_browser(url)
+    return None
 
 
 def desktop(environment, background=False):
@@ -280,16 +312,15 @@ def desktop(environment, background=False):
         instance.close()
         return None
     controls = Controls()
-    controls.choices = Choices(startup)
+    store = startup or FileSettings()  # The owner's choices survive a restart on every system.
+    controls.choices = Choices(store)
     hardware = {"vram": None, "ram": None}
     installed, offers = {}, {}
-    seen = REVISION
-    if startup:
-        seen = startup.get("CatalogSeen", -1)
-        if seen < 0:  # First start: the whole catalog is known. Later releases mark what they add.
-            seen = REVISION
-            startup.put("CatalogSeen", seen)
-    if startup and startup.get("Paused"):
+    seen = store.get("CatalogSeen", -1)
+    if seen < 0:  # First start: the whole catalog is known. Later releases mark what they add.
+        seen = REVISION
+        store.put("CatalogSeen", seen)
+    if store.get("Paused"):
         controls.paused.set()
     access = {}
     restart = threading.Event()
@@ -340,7 +371,7 @@ def desktop(environment, background=False):
                     raise ValueError()
                 body = json.loads(self.rfile.read(length))
                 action = body["action"]
-                if action not in ("status", "stop", "pause", "retry", "autostart", "forget", "allow", "item", "seen"):
+                if action not in ("status", "words", "stop", "pause", "retry", "autostart", "forget", "allow", "item", "seen"):
                     raise ValueError()
                 if action == "allow" and (body["name"] not in NAMES or not isinstance(body["on"], bool)):
                     raise ValueError()
@@ -352,6 +383,8 @@ def desktop(environment, background=False):
                 return self.reply(400, "text/plain")
             activity = time.monotonic()
             first_contact.set()
+            if action == "words":  # The native window carries the German texts and asks for the rest.
+                return self.reply(200, "application/json", json.dumps({} if lang == "de" else UI).encode())
             if action == "stop":
                 controls.end()
                 show("Gerät beendet", "Dieser Rechner übernimmt keine weiteren Aufträge.", False)
@@ -360,8 +393,7 @@ def desktop(environment, background=False):
                     controls.paused.clear()
                 else:
                     controls.paused.set()
-                if startup:
-                    startup.put("Paused", controls.paused.is_set())  # A pause survives a restart.
+                store.put("Paused", controls.paused.is_set())  # A pause survives a restart.
                 controls.changed.set()
             elif action == "autostart" and startup:
                 enabled = not startup.autostart_enabled()
@@ -377,8 +409,7 @@ def desktop(environment, background=False):
                 controls.changed.set()
             elif action == "seen":
                 seen = REVISION
-                if startup:
-                    startup.put("CatalogSeen", seen)
+                store.put("CatalogSeen", seen)
                 with lock:
                     undecided = [digest for digest in offers if not controls.choices.decided(digest)]
                 for digest in undecided:  # Seen and left off.
@@ -454,17 +485,22 @@ def desktop(environment, background=False):
         server.timeout = .25
         thread = threading.Thread(target=run)
         thread.start()
+        window = None
         try:
             if not background:
-                open_window("http://" + host + "/#" + key)
-            while not controls.stop.is_set() and (startup or time.monotonic() - activity < 300):
+                window = open_window("http://" + host + "/#" + key)
+            while not controls.stop.is_set() and (startup or window or time.monotonic() - activity < 300):
                 server.handle_request()
+                if window and window.poll() is not None:
+                    break  # Linux: the client runs as long as its window is open.
                 if instance and instance.requested("show"):
                     open_window("http://" + host + "/#" + key)
                 if instance and instance.requested("quit"):
                     controls.end()
         finally:
             controls.end()
+            if window and window.poll() is None:
+                window.terminate()
             thread.join()
             if instance:
                 instance.close()

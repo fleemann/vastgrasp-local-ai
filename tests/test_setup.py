@@ -15,6 +15,7 @@ import device_models
 import device_setup as setup
 
 GIB = setup.GIB
+setup.device_resources.MEASURED = True  # The card rule of the systems with a measured trial run.
 
 
 def collect(vram, **patches):

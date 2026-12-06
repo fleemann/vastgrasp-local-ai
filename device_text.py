@@ -65,6 +65,8 @@ UI = {
     "Der Client läuft nicht mehr. Öffne VastGrasp Lokale KI erneut.": "The client is no longer running. Open VastGrasp Lokale KI again.",
     "Dieses Gerät trennen? Der Geräteschlüssel wird auf der Plattform widerrufen und von diesem Rechner gelöscht.":
         "Disconnect this device? Its key is revoked on the platform and deleted from this computer.",
+    "Gerät trennen": "Disconnect device",
+    "Abbrechen": "Cancel",
 }
 
 EN = {
@@ -209,6 +211,7 @@ EN = {
     "Die Einrichtung läuft automatisch und richtet sich nach der Hardware dieses Rechners.":
         "Setup runs automatically and follows this computer's hardware.",
     "„Beenden“ stoppt die Aufträge auf diesem Gerät.": "“Quit” stops the jobs on this device.",
+    "Der Client arbeitet, solange dieses Fenster offen ist.": "The client works as long as this window is open.",
 }
 
 RULES = [(re.compile(pattern), text) for pattern, text in (

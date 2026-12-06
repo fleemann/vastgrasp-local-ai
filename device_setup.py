@@ -18,6 +18,7 @@ from urllib import error, request
 import zipfile
 
 from compute_profiles import MODEL, OLLAMA, OLLAMA_PORT, TEXT, TEXT2
+import device_resources
 from device_http import direct_open, exchange
 from device_resources import (GIB, LOW_RAM, LOW_VRAM, MIN_SPEED, START_VRAM, TEXT_PROFILES, Nvidia, low_memory, text_tier,
                               total_memory)
@@ -63,7 +64,8 @@ def summary(vram, ram=None):
                 f"Textmodelle brauchen mit dieser Karte {LOW_RAM + 1} GiB Arbeitsspeicher, es wird nichts heruntergeladen.")
     if vram:
         return (f"Grafikkarte mit {vram / GIB:.0f} GiB: Dieser Rechner rendert CPU-Szenen. "
-                f"Textmodelle brauchen {LOW_VRAM} GiB Grafikspeicher, es wird nichts heruntergeladen.")
+                f"Textmodelle brauchen {LOW_VRAM if device_resources.MEASURED else START_VRAM[TEXT]} GiB Grafikspeicher, "
+                "es wird nichts heruntergeladen.")
     return "Keine NVIDIA-Grafikkarte erkannt: Dieser Rechner rendert CPU-Szenen, es wird nichts heruntergeladen."
 
 

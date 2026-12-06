@@ -10,7 +10,6 @@ import winreg
 
 KEY = r"Software\VastGrasp\LocalAI"
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
-APP_PATHS = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths"
 NAME = "VastGrasp Lokale KI"
 ENTRY = Path(__file__).resolve().with_name("device.py")
 
@@ -76,20 +75,10 @@ def data_folder():
     return base / "VastGrasp" if base.is_absolute() and base.is_dir() else None
 
 
-def app_window(url):
-    """Command that shows url in its own window without browser controls. None without Microsoft Edge."""
-    folder = data_folder()
-    try:
-        # Machine-wide registration, writable by administrators only.
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, APP_PATHS + chr(92) + "msedge.exe") as key:
-            edge = Path(winreg.QueryValueEx(key, "")[0])
-    except OSError:
-        return None
-    if not folder or not edge.is_absolute() or not edge.is_file():
-        return None
-    # Its own profile keeps the window apart from the owner's browser and its extensions.
-    return [str(edge), "--app=" + url, "--user-data-dir=" + str(folder / "window"), "--no-first-run",
-            "--no-default-browser-check", "--disable-extensions", "--window-size=620,940"]
+def window_program():
+    """The native device window that is installed beside this client. None in a source checkout."""
+    program = ENTRY.with_name("VastGrasp.exe")
+    return program if program.is_file() else None
 
 
 def remove():

@@ -11,6 +11,7 @@ import cpu_scene
 from compute_profiles import FLUX, LTX, MODEL, TEXT
 from device_choices import COMFY, CPU, OLLAMA
 import device_media
+import device_resources
 from device_resources import GIB, LOW_RAM, LOW_VRAM, START_VRAM, TEXT_PROFILES, low_memory, text_tier
 
 REVISION = 1  # Raise with every release that adds an entry. The window marks newer entries as new.
@@ -47,7 +48,8 @@ BY_PROFILE = {entry.profile: entry for entry in ENTRIES}
 
 def needs(entry):
     """Graphics memory in GiB from which the entry is set up."""
-    return LOW_VRAM if entry.profile in TEXT_PROFILES else START_VRAM.get(entry.profile, 0)
+    low = LOW_VRAM if device_resources.MEASURED else START_VRAM[entry.profile]
+    return low if entry.profile in TEXT_PROFILES else START_VRAM.get(entry.profile, 0)
 
 
 def fits(entry, vram, ram=None):

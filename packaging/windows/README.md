@@ -10,7 +10,10 @@ $encoder = Join-Path $work 'ffmpeg-9.1-essentials_build.zip'
 $msi = Join-Path $work 'VastGrasp-x64-test.msi'
 Invoke-WebRequest 'https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip' -OutFile $zip
 Invoke-WebRequest 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip' -OutFile $encoder
-python packaging/windows/build.py $zip $msi --ffmpeg-zip $encoder
+$window = Join-Path $work 'VastGrasp.exe'
+powershell -ExecutionPolicy Bypass -File packaging/windows/window.ps1 $window
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+python packaging/windows/build.py $zip $msi --ffmpeg-zip $encoder --window $window
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $result = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait -PassThru
 if ($result.ExitCode) { exit $result.ExitCode }

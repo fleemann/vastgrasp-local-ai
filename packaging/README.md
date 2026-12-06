@@ -1,6 +1,6 @@
 # Installer bauen und prüfen
 
-Unter Linux öffnet der Menüeintrag das grafische Gerätefenster. Browseranmeldung, lokal gespeicherte Gerätekopplung und Lastschutz gehören zum normalen Start. Der Windows-Starter öffnet das Gerätefenster als eigenes App-Fenster (Microsoft Edge im App-Modus), der macOS-Starter im Standardbrowser. Dort sind Verbinden, Trennen, Pause, Beenden und die Schalter für Ressourcen, Modelle und Workflows verfügbar. Unter Windows kommt der Autostart dazu; der Client läuft dort ohne offenen Tab weiter.
+Unter Linux öffnet der Menüeintrag das grafische Gerätefenster. Browseranmeldung, lokal gespeicherte Gerätekopplung und Lastschutz gehören zum normalen Start. Unter Linux ist das ein eigenes GTK-4-Fenster (`linux_window.py`, braucht `gir1.2-webkit-6.0`, also Ubuntu 24.04 oder neuer; ohne das Paket öffnet sich die Seite im Standardbrowser). Der Windows-Starter öffnet das Gerätefenster als eigenes Programm (`VastGrasp.exe`, gebaut mit `packaging/windows/window.ps1`), der macOS-Starter im Standardbrowser. Dort sind Verbinden, Trennen, Pause, Beenden und die Schalter für Ressourcen, Modelle und Workflows verfügbar. Unter Windows kommt der Autostart dazu; der Client läuft dort ohne offenen Tab weiter.
 
 ## Linux
 
