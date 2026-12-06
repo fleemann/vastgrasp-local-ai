@@ -168,6 +168,12 @@ Vorgabe des Besitzers (06.12.2026): Qwen soll auf Rechnern ohne passende Grafikk
 - Die Schätzung „zwei Bytes pro Token“ für den Kontext ist vorsichtig, aber nicht gemessen.
 - Linux und macOS: nicht aktiv (`MEASURED`), dort gibt es auch keine automatische Ollama-Installation.
 
+### Echter Lauf auf dem Testlaptop (06.12.2026): nicht zustande gekommen
+
+`qwen2.5:7b` ist in Ollama 0.5.7 geladen. Probelauf und Auftrag aus dem Arbeitsverzeichnis lehnten beide ab, weil nur 4,6 GiB Arbeitsspeicher verfügbar waren (Chrome mit 47 Prozessen hielt rund 6 GiB): „Der Probelauf benötigt 7 GiB verfügbaren RAM“ und „Für diesen Textauftrag ist nicht genug Arbeitsspeicher frei“. Die Schutzregeln greifen also; dass ein Auftrag auf dem Prozessor mit diesen Grenzen wirklich durchläuft, ist damit **nicht belegt**. Die Tempowerte stammen aus der Messung zu 1.10.0 (ohne die neuen Grenzen). Nachzuholen, sobald auf dem Laptop 7 GiB frei sind; die Einrichtung versucht es von selbst erneut.
+
+Belegt für 1.12.0: Windows-Suiten gegen das entpackte Paket (test_setup 19/19, test_choices 15/15, übrige wie 1.11.0), Linux 109 Tests mit dem bekannten CRLF-Fehler, natives Fenster mit dem Prozessor-Eintrag gegen einen Testclient. Unter Linux schließt das Fenster jetzt mit seinem Client, auch wenn der abgeschossen wird (in WSL geprüft).
+
 ## Rückmeldung von Claude zu 1.11.0
 
 Vorgabe des Besitzers (06.12.2026): Das Gerätefenster muss eine eigene Anwendung sein, auf jedem System dieselbe. Ein Edge-Fenster im App-Modus ist keine Anwendung, und unter Linux fehlte das neue Fenster ganz.
