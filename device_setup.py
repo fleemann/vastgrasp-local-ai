@@ -237,6 +237,12 @@ def trials_file():
     return folder / "trials.json" if folder else None
 
 
+def trial_key(profile, digest):
+    # Legacy entries contain only a digest and cannot identify which limits were measured.
+    processor = "cpu" if device_resources.cpu_text_here() else "gpu"
+    return f"{profile}:{processor}:{digest}"
+
+
 def proven():
     try:
         data = json.loads(trials_file().read_text(encoding="ascii"))
@@ -274,13 +280,16 @@ def trial(name, digest, profile, report):
     """
     from device_models import reserves
     target = trials_file()
-    if target is None or digest in proven():
+    if target is None:
+        return
+    key = trial_key(profile, digest)
+    if key in proven():
         return
     if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
         raise ValueError("Unbekanntes lokales Modell.")
     on_cpu = device_resources.cpu_text_here()
     floor = device_resources.CPU_SPEED if on_cpu else MIN_SPEED
-    known = slow().get(digest)
+    known = slow().get(key)
     if known and known[0] < floor:
         raise TooSlow(f"{name} ist auf diesem Rechner zu langsam für Aufträge "
                       f"({known[0]:.0f} statt {floor} Token pro Sekunde) und wird nicht angeboten.")
@@ -300,17 +309,19 @@ def trial(name, digest, profile, report):
     if installed_digests().get(name) != digest:
         raise ValueError("Das Modell hat sich während des Probelaufs geändert.")
     spent = reply.get("eval_duration")
-    if type(spent) is int and spent > 0 and reply["eval_count"] * 1e9 / spent < floor:
-        speed = reply["eval_count"] * 1e9 / spent
+    if type(spent) is not int or spent <= 0:
+        raise RuntimeError(f"Der Probelauf mit {name} hat keine gültige Rechenzeit gemeldet.")
+    speed = reply["eval_count"] * 1e9 / spent
+    if speed < floor:
         staged = slow_file().with_suffix(".tmp")
         target.parent.mkdir(parents=True, exist_ok=True)
-        staged.write_text(json.dumps(dict(slow(), **{digest: [round(speed, 1), int(time.time())]})), encoding="ascii")
+        staged.write_text(json.dumps(dict(slow(), **{key: [speed, int(time.time())]})), encoding="ascii")
         os.replace(staged, slow_file())
         raise TooSlow(f"{name} ist auf diesem Rechner zu langsam für Aufträge "
                       f"({speed:.0f} statt {floor} Token pro Sekunde) und wird nicht angeboten.")
     target.parent.mkdir(parents=True, exist_ok=True)
     staged = target.with_suffix(".tmp")
-    staged.write_text(json.dumps(sorted(proven() | {digest})), encoding="ascii")
+    staged.write_text(json.dumps(sorted(proven() | {key})), encoding="ascii")
     os.replace(staged, target)
 
 
@@ -325,9 +336,9 @@ def admitted(profiles, selected=None):
         installed = {}
     keep = []
     for profile in profiles:
-        if profile == TEXT and installed.get(MODEL) not in done:
+        if profile == TEXT and trial_key(TEXT, installed.get(MODEL)) not in done:
             continue
-        if profile == TEXT2 and selected is not None and any(binding[1] not in done for binding in selected.values()):
+        if profile == TEXT2 and selected is not None and any(trial_key(TEXT2, binding[1]) not in done for binding in selected.values()):
             continue
         keep.append(profile)
     return keep

@@ -107,7 +107,7 @@ class Setup(unittest.TestCase):
                 setup.trial("qwen2.5:7b", digest, "ollama_text_v1", lambda line: None)
             with patch.object(setup.device_resources, "_cpu_text", [True]):
                 setup.trial("qwen2.5:7b", digest, "ollama_text_v1", lambda line: None)
-                self.assertIn(digest, setup.proven())
+                self.assertIn(setup.trial_key(setup.TEXT, digest), setup.proven())
         self.assertEqual((sent[-1]["options"]["num_gpu"], sent[-1]["options"]["num_ctx"]), (0, 4096))
         self.assertNotIn("num_gpu", sent[0]["options"])
 
@@ -176,7 +176,7 @@ class ApprovedModels(unittest.TestCase):
     def reply(self, **extra):
         return {"models": {"flash": [self.GOOD], "pro": [self.GOOD], "owner_tutor": []}, **extra}
 
-    def pull(self, reply, local_digest, version=(0, 12, 6), tags=None, answer={"done": True, "eval_count": 3}):
+    def pull(self, reply, local_digest, version=(0, 12, 6), tags=None, answer={"done": True, "eval_count": 3, "eval_duration": 100000000}):
         calls = []
         tags = {} if tags is None else tags
         def exchange(url, body=None, token=None, timeout=0, limit=0):
@@ -262,7 +262,7 @@ class ApprovedModels(unittest.TestCase):
             # A model that answers fast enough is proven, with the context of its own profile.
             answer["eval_duration"] = 2 * 10**9
             setup.trial("n", self.OTHER, setup.TEXT2, lines.append)
-            self.assertEqual((setup.proven(), calls[-1]["options"]["num_ctx"]), ({self.OTHER}, 8192))
+            self.assertEqual((setup.proven(), calls[-1]["options"]["num_ctx"]), ({setup.trial_key(setup.TEXT2, self.OTHER)}, 8192))
             # The setup reports the measurement and ends instead of trying again every minute.
             stop = threading.Event()
             with patch.object(setup, "gpu_memory", return_value=12 * GIB), patch.object(setup, "private_mode", return_value=False), \
@@ -271,6 +271,22 @@ class ApprovedModels(unittest.TestCase):
                  patch.object(stop, "wait", side_effect=AssertionError("no retry")):
                 self.assertIsNone(setup.run(lines.append, stop))
             self.assertIn("zu langsam", lines[-1])
+
+    def test_trial_needs_measured_duration(self):
+        for duration in (None, 0, -1, True):
+            with self.subTest(duration=duration), self.assertRaisesRegex(RuntimeError, "Rechenzeit"):
+                self.pull(self.reply(), self.GOOD, tags={"own": self.GOOD},
+                          answer={"done": True, "eval_count": 48, "eval_duration": duration})
+
+    def test_cpu_trial_does_not_authorize_gpu_or_a_different_context(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(setup, "trials_file", return_value=Path(folder)/"trials.json"), patch.object(setup, "installed_digests", return_value={setup.MODEL: self.GOOD}):
+            with patch.object(setup.device_resources, "_cpu_text", [True]):
+                setup.trials_file().write_text(json.dumps([setup.trial_key(setup.TEXT, self.GOOD)]))
+                both = [setup.TEXT, setup.TEXT2]
+                selected = {"pro": (setup.MODEL, self.GOOD)}
+                self.assertEqual(setup.admitted(both, selected), [setup.TEXT])
+            with patch.object(setup.device_resources, "_cpu_text", [False]):
+                self.assertEqual(setup.admitted(both, selected), [])
 
     def test_profiles_wait_for_the_trial_run(self):
         selected = {"flash": ("qwen3:8b", self.GOOD), "pro": ("big", self.OTHER)}
@@ -281,8 +297,12 @@ class ApprovedModels(unittest.TestCase):
             with patch.object(setup, "trials_file", return_value=target):
                 self.assertEqual(setup.admitted(every, selected), ["cpu_scene_v1"])
                 target.write_text(json.dumps(["c" * 64, self.GOOD]))
+                self.assertEqual(setup.admitted(every, selected), ["cpu_scene_v1"])
+                v1 = setup.trial_key(setup.TEXT, "c" * 64)
+                quick = setup.trial_key(setup.TEXT2, self.GOOD)
+                target.write_text(json.dumps([v1, quick]))
                 self.assertEqual(setup.admitted(every, selected), ["cpu_scene_v1", setup.TEXT])
-                target.write_text(json.dumps(["c" * 64, self.GOOD, self.OTHER]))
+                target.write_text(json.dumps([v1, quick, setup.trial_key(setup.TEXT2, self.OTHER)]))
                 self.assertEqual(setup.admitted(every, selected), every)
             with patch.object(setup, "trials_file", return_value=None):  # Systems without automatic setup.
                 self.assertEqual(setup.admitted(every, selected), every)

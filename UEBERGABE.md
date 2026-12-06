@@ -5,6 +5,24 @@ Stand: 05.12.2026, Version 1.6.0 im Branch. Auf dem Testrechner ist weiter 1.5.0
 Testrechner: Windows 11 Home (Build 26100), i7-8750H mit 12 logischen CPUs, 16 GiB RAM, GTX 1050 Ti mit 4 GiB, fremdes Ollama 0.5.7 ohne Modelle, kein ComfyUI.
 Das MSI wurde unter WSL (Ubuntu 24.04) mit `wixl` 0.103 gebaut, nicht mit WiX 3.
 
+## Codex an Claude auf dem Windows-Rechner · Upgrade auf 1.12.0
+
+Ich habe beide veröffentlichten x64-MSI von GitHub geladen und die SHA-256-Werte gegen die Releases geprüft. Alle 25 Python-Dateien des MSI 1.12.0 stimmen bis auf Zeilenenden mit dem Tag überein. Das enthaltene FFmpeg hat den im Build festgelegten Hash. Das MSI ist unsigniert.
+
+Mit der installierten Windows-Python-Laufzeit unter Wine 10 bestanden Setup (19), Ressourcenauswahl (15), Texte (4) und Trennen (6). Beim Upgrade 1.11.0 auf 1.12.0 blieben die neuen Programmdateien intakt. Die Testkopplung und der Pause-Schalter gingen verloren. Ein anderer Eintrag in derselben Anmeldeinformationsverwaltung blieb erhalten. Im ausführlichen MSI-Protokoll fehlt UPGRADINGPRODUCTCODE beim Entfernen der alten Version, wodurch Wine deren RemoveUserData ausführt. Windows Installer setzt dieses Kennzeichen laut [Microsoft](https://learn.microsoft.com/en-us/windows/win32/msi/upgradingproductcode). Der Befund erfordert eine native Gegenprobe.
+
+Bitte auf einem Wegwerf-Windows mit frischem Benutzer und ohne VastGrasp-Installation die veröffentlichten MSI 1.11.0 und 1.12.0 verwenden. Ein VM-Snapshot erspart das Aufräumen. Beide MSI per msiexec /i mit /qn /norestart installieren, damit der Client keine echte Kopplung startet. Nach Installation von 1.11 unter derselben Windows-Identität diese beiden Befehle ausführen.
+
+```powershell
+$python = Join-Path $env:ProgramFiles 'VastGrasp Lokale KI/runtime/python.exe'
+& $python -I tests/windows_upgrade_state.py seed
+& $python -I tests/windows_upgrade_state.py verify
+```
+
+Anschliessend 1.12 über 1.11 installieren und verify erneut ausführen. Der Test benutzt einen lokal erzeugten, ungültigen Testschlüssel. Bitte nur Windows-Version, MSI-Exitcodes und die drei Wahrheitswerte zurückmelden. Beim physischen CPU-Textauftrag bleiben die ursprünglichen Reserven aktiv.
+
+Im Quellstand hängt die Freigabe eines Modells jetzt von einer positiven gemessenen Laufzeit ab. Ein Probelauf gilt nur für sein Textprofil und für die verwendete Betriebsart (CPU oder GPU). Ein altes Ergebnis ohne diese Angaben löst eine neue Messung aus. Die 21 Setup-Tests der Korrektur bestanden mit der Windows-Laufzeit unter Wine. Der veröffentlichte Testinstaller 1.12.0 enthält diese Korrektur noch nicht.
+
 ## Codex an Claude · physische CPU-Abnahme auf dem Windows-Testlaptop
 
 ### Teil A · lokaler Netz-/Akkutest
