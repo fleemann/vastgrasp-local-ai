@@ -65,6 +65,7 @@ def do_work(send, parent, origin, token, profiles, models):
             send.send(("finished", bool(done)))
     except HTTPError as exc:
         abort = exc.code == 401 and exc.geturl().startswith(origin+"/v1/device/")
+        exc.close()
         send.send(("revoked" if abort else "retry",))
     except Exception:
         send.send(("retry",))
@@ -378,6 +379,7 @@ def _automatic(origin, token, controls, show, *, store):
                         exchange(origin+"/v1/device/jobs/next?profiles=none", token=token, timeout=4)
                     link = "Verbunden"
                 except HTTPError as exc:
+                    exc.close()
                     if exc.code == 401:
                         return "revoked"
                     link = "Gekoppelt · Plattformzugriff vorübergehend gesperrt"
