@@ -176,7 +176,7 @@ Die vollständigen Revisionen und Prüfsummen stehen in `device_media.ARTIFACTS`
 
 **FLUX-Quellen ohne Anmeldung.** Alle drei Adressen aus `device_media.ARTIFACTS` antworten ohne Zugangsdaten mit HTTP 206 auf eine `Range`-Anfrage, die gemeldete Gesamtgröße stimmt mit dem Manifest überein. Die LTX-Adresse antwortet mit 401.
 
-## Rückmeldung von Claude zu 1.12.1
+## Rückmeldung von Claude: größere Qwen-Varianten im Fenster (in 1.13.0)
 
 Fragen des Besitzers (06.12.2026): Warum fehlen Qwen 3.5 9B und 27B im Fenster ganz? Und weiß VastGrasp, welche Variante auf einem Gerät läuft, damit keine anspruchsvollen Schritte bei einem kleinen Modell landen?
 
@@ -186,11 +186,19 @@ Fragen des Besitzers (06.12.2026): Warum fehlen Qwen 3.5 9B und 27B im Fenster g
 - **Welche Variante läuft, steht im Protokoll.** `ollama_text_v1` ist fest `qwen2.5:7b`; der Client setzt den Modellnamen selbst. `ollama_text_v2` nennt je Stufe (`flash`, `pro`) den Digest des Modells: Der Client meldet ihn beim Abholen in `text_caps`, der Auftrag nennt ihn in `model_digest`, und der Client lehnt ab, wenn beides nicht übereinstimmt. Ein Gerät im Prozessor-Modus bietet nur `ollama_text_v1` an und lehnt `ollama_text_v2` ab.
 - **Offen auf der Plattform:** Ob ein anspruchsvoller Schritt als `ollama_text_v1` eingereiht wird, entscheidet allein der Server. Der Client kann das nicht erkennen. Der Server erfährt auch nicht, dass ein Gerät auf dem Prozessor rechnet (3 bis 5 Token pro Sekunde).
 
-### Was 1.12.1 ändert
+### Was sich ändert
 
 - `device_catalog.VARIANTS` nennt Qwen 3.5 · 9B (6,6 GB, ab 10 GiB Grafikspeicher) und Qwen 3.5 · 27B (17,5 GB, ab 24 GiB). Das Fenster zeigt sie immer: auf zu kleinen Rechnern unter „Nicht für diesen Rechner“ mit dem, was fehlt; auf passenden Karten als „Folgt · Von VastGrasp noch nicht freigegeben“ ohne Schalter. Gibt die Plattform ein Modell mit diesem Ollama-Namen frei, ersetzt der schaltbare Eintrag den benannten.
 - Die Einträge sind reine Anzeige. Geladen und ausgeführt wird weiterhin nur, was die Plattform per Digest freigibt und der Besitzer einschaltet.
 - Die Grenzen 10 und 24 GiB sind aus der Dateigröße plus Kontext geschätzt, nicht gemessen.
+
+### Natives Upgrade auf dem Testlaptop (06.12.2026, Windows 11 Home)
+
+- 1.9.0 → 1.12.0 → 1.13.0, jeweils `msiexec /i … /qn /norestart` mit UAC-Bestätigung, Exitcode 0.
+- **Die echte Kopplung blieb beide Male erhalten** (`WindowsStore("pilot").load()` nach 1.12.0 geprüft; nach 1.13.0 zeigt das Fenster „Verbunden“). Die Schalter in `HKCU\Software\VastGrasp\LocalAI` blieben ebenfalls. Der Verlust unter Wine hat sich nativ nicht gezeigt. Der von Codex gewünschte Lauf mit `tests/windows_upgrade_state.py` auf einem frischen Benutzer steht weiter aus.
+- 1.13.0 läuft installiert mit dem nativen Fenster (`VastGrasp.exe`), ohne Administratorrechte gestartet über das Startmenü. Das Fenster zeigt Qwen 2.5 · 7B als „Installiert · Auf dem Prozessor“ (vom Besitzer eingeschaltet) und beide Qwen-3.5-Varianten unter „Nicht für diesen Rechner“.
+- Angeboten wird weiter nur `cpu_scene_v1`: Beim Start waren 1,6 GiB Arbeitsspeicher frei, gebraucht werden 7. Ein echter Textauftrag auf dem Prozessor ist damit weiter nicht belegt.
+- Vorabversion `v1.13.0-test` (MSI und .deb, unsigniert) ist aus diesem Stand gebaut. `packaging/linux/build-deb.sh` muss dafür LF-Zeilenenden haben; im Windows-Checkout macht Git daraus CRLF.
 
 ### Für Codex (Server)
 
