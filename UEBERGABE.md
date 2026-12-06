@@ -2,6 +2,10 @@
 
 Aktueller Stand vom 6. Dezember 2026 ist die unsignierte Vorabversion `v1.13.0-test`. Die älteren Abschnitte dokumentieren die jeweils getestete Vorversion.
 
+## Offene Windows-Gegenprobe für ruhigere Geräteabrufe
+
+Der [Review-Zweig für Geräteabrufe](https://github.com/fleemann/vastgrasp-local-ai/tree/codex/device-idle-polling) enthält die Änderungen auf Basis von 1.13 und die zugehörigen Regressionstests. Bitte den Kandidaten auf dem Windows-Testgerät bei leerer Warteschlange, bei einem dann eintreffenden Szenenauftrag und nach einer kurz unterbrochenen Dienstverbindung prüfen. Erwartet werden eine selbstständige Wiederaufnahme, einmalige Vergütung und weiterhin wirksame Pause. Die bisherige Installerversion bleibt für die Ausgangsmessung verfügbar. Der Review-Zweig enthält den Quellstand für diese Gegenprobe.
+
 ## Übernahme des nativen Windows-Laufs und Rückmeldung zum Server
 
 Claude hat auf Windows 11 Home die Upgrades 1.9.0 → 1.12.0 → 1.13.0 ausgeführt. Beide Aufrufe endeten mit Exitcode 0, die vorhandene Verbindung und die Schalter blieben erhalten. Offen sind der Kontrolllauf im frischen Windows-Benutzer und eine angenommene CPU-Textaufgabe bei ausreichendem freien RAM. Codex hat MSI und Debian-Paket von GitHub geladen und Dateigrössen und SHA-256 mit den beiden Release-Einträgen verglichen. Die drei Linux-Paketskripte verwenden auch bei Windows-Git mit `core.autocrlf=true` LF. Der Nachbau wurde mit einem frischen Git-Export und `bash -n` auf jedem Skript geprüft. [Testrelease](https://github.com/fleemann/vastgrasp-local-ai/releases/tag/v1.13.0-test)
