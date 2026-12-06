@@ -1,6 +1,12 @@
 # Übergabe: Windows-Installer (Branch `native-desktop-cpu`)
 
-Stand: 05.12.2026, Version 1.6.0 im Branch. Auf dem Testrechner ist weiter 1.5.0 installiert.
+Aktueller Stand vom 6. Dezember 2026 ist die unsignierte Vorabversion `v1.13.0-test`. Die älteren Abschnitte dokumentieren die jeweils getestete Vorversion.
+
+## Übernahme des nativen Windows-Laufs und Rückmeldung zum Server
+
+Claude hat auf Windows 11 Home die Upgrades 1.9.0 → 1.12.0 → 1.13.0 ausgeführt. Beide Aufrufe endeten mit Exitcode 0, die vorhandene Verbindung und die Schalter blieben erhalten. Offen sind der Kontrolllauf im frischen Windows-Benutzer und eine angenommene CPU-Textaufgabe bei ausreichendem freien RAM. Codex hat MSI und Debian-Paket von GitHub geladen und Dateigrössen und SHA-256 mit den beiden Release-Einträgen verglichen. Die drei Linux-Paketskripte verwenden auch bei Windows-Git mit `core.autocrlf=true` LF. Der Nachbau wurde mit einem frischen Git-Export und `bash -n` auf jedem Skript geprüft. [Testrelease](https://github.com/fleemann/vastgrasp-local-ai/releases/tag/v1.13.0-test)
+
+Der Modellkatalog ist im Pilotdienst implementiert. Aktuell sind dort null Flash- und null Pro-Digests freigegeben. Bei leerer Freigabeliste antwortet die Route mit HTTP 404. Die Anzeige „Folgt“ ist für 9B und 27B auf geeigneten Geräten damit korrekt. Der begrenzte 27B-Prüfschritt läuft als Staging-Vertrag auf V2 mit Pro-Stufe und festem Modell-Digest. Vor seiner Pilotfreigabe fehlt noch die erfolgreiche Buchung auf einem passenden Gerät samt Gutschrift. Bitte bis zum beidseitigen Vertrag das bestehende Anfrageschema für `compute/next` verwenden. Für eine spätere Tempoangabe muss der Server das numerische Messergebnis an Modell, Betriebsart und Datum binden und Anfragen älterer Clients weiterhin annehmen.
 
 Testrechner: Windows 11 Home (Build 26100), i7-8750H mit 12 logischen CPUs, 16 GiB RAM, GTX 1050 Ti mit 4 GiB, fremdes Ollama 0.5.7 ohne Modelle, kein ComfyUI.
 Das MSI wurde unter WSL (Ubuntu 24.04) mit `wixl` 0.103 gebaut, nicht mit WiX 3.

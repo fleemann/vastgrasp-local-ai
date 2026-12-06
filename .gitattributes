@@ -1,0 +1,2 @@
+# The Windows packaging checkout also supplies the shell scripts to WSL.
+packaging/linux/*.sh text eol=lf
