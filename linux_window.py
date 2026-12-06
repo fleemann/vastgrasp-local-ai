@@ -4,13 +4,14 @@ Started by browser_desktop as its own process. The page address arrives on stand
 command line, where other users of this computer could read its access key. Exit code 3 means GTK or
 WebKit is missing; the caller then falls back to a browser.
 """
+import os
 import sys
 
 try:
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("WebKit", "6.0")
-    from gi.repository import Gio, Gtk, WebKit
+    from gi.repository import Gio, GLib, Gtk, WebKit
 except (ImportError, ValueError):
     sys.exit(3)
 
@@ -52,6 +53,16 @@ def main():
         view.load_uri(url)
         window.present()
 
+    client = os.getppid()
+
+    def alive():
+        # The window belongs to the client that started it and closes with it, however that client ended.
+        if os.getppid() != client:
+            app.quit()
+            return False
+        return True
+
+    GLib.timeout_add_seconds(2, alive)
     app.connect("activate", activate)
     return app.run(None)
 
